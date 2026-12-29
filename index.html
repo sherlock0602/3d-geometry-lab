@@ -1,0 +1,3319 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>3D 立體幾何互動教學與城堡建造實驗室</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    <!-- Google Fonts: Inter & Noto Sans TC -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    
+    <!-- ES Module Import Map for Three.js & Cannon-es -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+            "cannon-es": "https://unpkg.com/cannon-es@0.20.0/dist/cannon-es.js"
+        }
+    }
+    </script>
+
+    <style>
+        :root {
+            --ui-scale: 1;
+        }
+        html {
+            /* 透過動態調整 root font-size，讓所有 Tailwind rem 單位同步支援 85% ~ 130% 介面縮放 */
+            font-size: calc(16px * var(--ui-scale));
+        }
+        body {
+            font-family: 'Inter', 'Noto Sans TC', sans-serif;
+            overflow: hidden;
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            background-color: #0f172a;
+            touch-action: none;
+        }
+
+        /* 自訂捲軸美化（平板好拉動） */
+        ::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: rgba(15, 23, 42, 0.08);
+            border-radius: 8px;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: rgba(100, 116, 139, 0.45);
+            border-radius: 8px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: rgba(71, 85, 105, 0.75);
+        }
+
+        /* 觸控大圓鈕滑桿 (28px Thumb) */
+        input[type=range] {
+            -webkit-appearance: none;
+            appearance: none;
+            background: transparent;
+            cursor: pointer;
+            height: 2.2rem;
+            touch-action: pan-y;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            height: 0.55rem;
+            border-radius: 999px;
+            background: #cbd5e1;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            appearance: none;
+            height: 1.75rem; /* 28px at 100% scale */
+            width: 1.75rem;
+            border-radius: 50%;
+            background: #2563eb;
+            margin-top: -0.6rem;
+            box-shadow: 0 3px 10px rgba(37, 99, 235, 0.45);
+            border: 3px solid #ffffff;
+            transition: transform 0.12s ease, background-color 0.12s ease;
+        }
+        input[type=range]::-webkit-slider-thumb:active {
+            transform: scale(1.18);
+            background: #1d4ed8;
+        }
+
+        /* 玻璃擬態面板 */
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.94);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border: 1px solid rgba(226, 232, 240, 0.95);
+            box-shadow: 0 12px 28px -6px rgba(15, 23, 42, 0.14), 0 4px 10px -4px rgba(15, 23, 42, 0.08);
+        }
+
+        /* 觸控點擊回饋與最小點擊熱區保障 */
+        .touch-btn {
+            min-height: 2.75rem; /* >= 44px */
+            transition: transform 0.1s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+            touch-action: manipulation;
+        }
+        .touch-btn:active {
+            transform: scale(0.95);
+        }
+
+        #canvas-container {
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 0;
+            touch-action: none;
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased">
+
+    <!-- 3D 畫布容器 -->
+    <div id="canvas-container"></div>
+
+    <!-- ========================================================= -->
+    <!-- 頂部全域導覽與觸控友善控制列                                -->
+    <!-- ========================================================= -->
+    <header class="fixed top-2.5 left-2.5 right-2.5 z-30 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+        
+        <!-- 左側：Logo + 側欄抽屜開關 + 統計徽章 -->
+        <div class="glass-panel rounded-2xl px-3 py-1.5 flex items-center gap-2 pointer-events-auto">
+            <button id="btn-toggle-left-drawer" class="touch-btn px-2.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold text-xs flex items-center gap-1.5 border border-blue-200" title="收合或展開左側積木召喚抽屜">
+                <i class="ph-bold ph-sidebar-simple text-lg"></i>
+                <span class="hidden sm:inline">積木箱</span>
+            </button>
+
+            <div class="flex items-center gap-2 pr-1">
+                <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-600 to-indigo-600 flex items-center justify-center text-white shadow-md shadow-blue-500/30 shrink-0">
+                    <i class="ph-bold ph-castle-turret text-xl"></i>
+                </div>
+                <div class="hidden xl:block">
+                    <h1 class="text-sm font-black text-slate-900 leading-tight">3D 幾何與城堡實驗室</h1>
+                    <p id="stats-summary" class="text-[11px] font-semibold text-slate-500">柱體 0・錐體 0</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 中央：堆疊建造核心開關 + 場景背景切換器 -->
+        <div class="glass-panel rounded-2xl px-2.5 py-1.5 flex flex-wrap items-center gap-1.5 pointer-events-auto">
+            
+            <!-- 1. 智慧自動攀爬堆疊 (預設開啟) -->
+            <button id="btn-auto-climb" class="touch-btn px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-blue-600 text-white shadow-sm shadow-blue-600/30" title="開啟時，手指拖曳積木移到其他柱體上方會自動爬上頂面疊高！">
+                <i class="ph-bold ph-stairs text-base"></i>
+                <span>自動攀爬堆疊</span>
+            </button>
+
+            <!-- 2. 磁吸對齊 -->
+            <button id="btn-toggle-snap" class="touch-btn px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100" title="自動同軸置中對齊塔頂與貼齊城牆側面">
+                <i class="ph-fill ph-magnet text-base"></i>
+                <span>磁吸：開</span>
+            </button>
+
+            <!-- 3. 物理模式切換（穩固建造 vs 真實碰撞 + 投石測試） -->
+            <button id="btn-physics-mode" class="touch-btn px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-emerald-50 text-emerald-800 border border-emerald-300 hover:bg-emerald-100" title="切換「穩固建造模式（不易碰倒）」與「自由物理碰撞模式」">
+                <i class="ph-fill ph-wall text-base"></i>
+                <span>穩固建造</span>
+            </button>
+
+            <button id="btn-cannonball" class="touch-btn px-2.5 rounded-xl text-xs font-bold flex items-center gap-1 bg-amber-50 text-amber-800 border border-amber-300 hover:bg-amber-100" title="發射一顆測試彩球檢驗城堡穩固度！">
+                <i class="ph-fill ph-baseball text-base"></i>
+                <span class="hidden md:inline">投球測試</span>
+            </button>
+
+            <div class="h-6 w-px bg-slate-200 mx-0.5 hidden md:block"></div>
+
+            <!-- 4. 多樣化 3D 背景場景切換器 -->
+            <div class="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200 gap-0.5">
+                <button data-theme="grid" class="theme-btn touch-btn !min-h-[2.25rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white text-blue-700 shadow-sm" title="經典 3D 數學網格">
+                    <span>📐</span><span class="hidden lg:inline">網格</span>
+                </button>
+                <button data-theme="desk" class="theme-btn touch-btn !min-h-[2.25rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900" title="溫暖木質課桌面與文具">
+                    <span>🪵</span><span class="hidden lg:inline">桌面</span>
+                </button>
+                <button data-theme="meadow" class="theme-btn touch-btn !min-h-[2.25rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900" title="陽光大草原與幾何小樹">
+                    <span>🌿</span><span class="hidden lg:inline">草原</span>
+                </button>
+                <button data-theme="castle" class="theme-btn touch-btn !min-h-[2.25rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900" title="中世紀城堡石板廣場與護城河">
+                    <span>🏰</span><span class="hidden lg:inline">廣場</span>
+                </button>
+                <button data-theme="chalkboard" class="theme-btn touch-btn !min-h-[2.25rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900" title="高對比教室墨綠黑板">
+                    <span>🖍️</span><span class="hidden lg:inline">黑板</span>
+                </button>
+                <button id="btn-toggle-grid-overlay" class="touch-btn !min-h-[2.25rem] px-2 rounded-lg text-xs font-bold text-blue-600 bg-blue-50 border border-blue-200 ml-0.5" title="在目前背景上顯示或隱藏輔助對齊格線">
+                    #格線
+                </button>
+            </div>
+        </div>
+
+        <!-- 右側：介面縮放 (UI Scale) + 專注模式 + 全螢幕 + 屬性抽屜開關 -->
+        <div class="glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 pointer-events-auto">
+            <!-- UI 縮放按鈕組 -->
+            <div class="flex items-center bg-slate-100 rounded-xl p-0.5 border border-slate-200" title="調整介面按鈕與字體整體縮放比例（適合平板或大電視）">
+                <button id="btn-ui-smaller" class="touch-btn !min-h-[2.25rem] px-2 rounded-lg text-xs font-black text-slate-700 hover:bg-white">A-</button>
+                <button id="btn-ui-reset" class="touch-btn !min-h-[2.25rem] px-1.5 rounded-lg text-[11px] font-bold text-blue-700 hover:bg-white">100%</button>
+                <button id="btn-ui-larger" class="touch-btn !min-h-[2.25rem] px-2 rounded-lg text-xs font-black text-slate-700 hover:bg-white">A+</button>
+            </div>
+
+            <button id="btn-zen-mode" class="touch-btn px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1" title="收合左右面板，專注全畫面蓋城堡">
+                <i class="ph-bold ph-corners-out text-base"></i>
+                <span class="hidden xl:inline">專注</span>
+            </button>
+
+            <button id="btn-fullscreen" class="touch-btn w-10 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center" title="切換全螢幕顯示">
+                <i class="ph-bold ph-arrows-out text-lg"></i>
+            </button>
+
+            <button id="btn-help" class="touch-btn w-10 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-800 flex items-center justify-center" title="觸控與教學操作指南">
+                <i class="ph-bold ph-question text-lg"></i>
+            </button>
+
+            <button id="btn-toggle-right-drawer" class="touch-btn px-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold text-xs flex items-center gap-1.5 border border-indigo-200" title="收合或展開右側幾何展開圖與屬性抽屜">
+                <span class="hidden sm:inline">屬性展開</span>
+                <i class="ph-bold ph-sliders-horizontal text-lg"></i>
+            </button>
+        </div>
+    </header>
+
+    <!-- ========================================================= -->
+    <!-- 左側抽屜：召喚 10 種柱體與錐體 + 示範幾何城堡                 -->
+    <!-- ========================================================= -->
+    <aside id="left-drawer" class="fixed top-[4.6rem] left-2.5 bottom-2.5 w-64 sm:w-72 z-20 flex flex-col pointer-events-none transition-transform duration-300">
+        <div class="glass-panel rounded-2xl p-3 flex flex-col gap-3 overflow-y-auto max-h-full pointer-events-auto">
+            
+            <!-- 一鍵示範城堡與主題快捷區 -->
+            <div class="bg-gradient-to-r from-indigo-600 to-blue-600 rounded-xl p-2.5 text-white shadow-md">
+                <div class="flex items-center justify-between mb-1.5">
+                    <span class="text-xs font-extrabold flex items-center gap-1.5">
+                        <i class="ph-fill ph-castle-turret text-base text-amber-300"></i> 幾何建築挑戰
+                    </span>
+                    <span id="shape-count-badge" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white/20">0 個積木</span>
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                    <button id="btn-demo-castle" class="touch-btn !min-h-[2.4rem] px-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs flex items-center justify-center gap-1 shadow">
+                        <i class="ph-bold ph-sparkle"></i> 示範幾何城堡
+                    </button>
+                    <button id="btn-all-xray" class="touch-btn !min-h-[2.4rem] px-2 rounded-lg bg-white/20 hover:bg-white/30 text-white font-bold text-xs flex items-center justify-center gap-1">
+                        <i class="ph-bold ph-cube-transparent"></i> 全體透視
+                    </button>
+                </div>
+            </div>
+
+            <!-- 柱體類召喚區 (大觸控按鈕) -->
+            <div>
+                <div class="text-xs font-extrabold text-blue-700 mb-1.5 flex items-center gap-1.5">
+                    <span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span> 點擊召喚「柱體」(城牆 / 高塔)
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                    <button data-spawn="prism3" class="spawn-btn touch-btn p-2 rounded-xl bg-slate-50 hover:bg-blue-50 active:bg-blue-100 border border-slate-200 hover:border-blue-400 flex items-center gap-2 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-black text-xs shrink-0">3柱</div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">三角柱</div>
+                            <div class="text-[10px] text-slate-500">5面・9邊</div>
+                        </div>
+                    </button>
+                    <button data-spawn="prism4" class="spawn-btn touch-btn p-2 rounded-xl bg-slate-50 hover:bg-blue-50 active:bg-blue-100 border border-slate-200 hover:border-blue-400 flex items-center gap-2 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-black text-xs shrink-0">4柱</div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">四角柱</div>
+                            <div class="text-[10px] text-slate-500">城牆方塊</div>
+                        </div>
+                    </button>
+                    <button data-spawn="prism5" class="spawn-btn touch-btn p-2 rounded-xl bg-slate-50 hover:bg-blue-50 active:bg-blue-100 border border-slate-200 hover:border-blue-400 flex items-center gap-2 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-black text-xs shrink-0">5柱</div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">五角柱</div>
+                            <div class="text-[10px] text-slate-500">7面・15邊</div>
+                        </div>
+                    </button>
+                    <button data-spawn="prism6" class="spawn-btn touch-btn p-2 rounded-xl bg-slate-50 hover:bg-blue-50 active:bg-blue-100 border border-slate-200 hover:border-blue-400 flex items-center gap-2 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center font-black text-xs shrink-0">6柱</div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">六角柱</div>
+                            <div class="text-[10px] text-slate-500">主堡塔身</div>
+                        </div>
+                    </button>
+                    <button data-spawn="cylinder" class="spawn-btn touch-btn col-span-2 p-2 rounded-xl bg-slate-50 hover:bg-blue-50 active:bg-blue-100 border border-slate-200 hover:border-blue-400 flex items-center gap-2.5 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
+                            <i class="ph-bold ph-cylinder text-lg"></i>
+                        </div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">圓柱 (圓形角樓高塔)</div>
+                            <div class="text-[10px] text-slate-500">2圓底 + 1曲面（展開為長方形）</div>
+                        </div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 錐體類召喚區 -->
+            <div>
+                <div class="text-xs font-extrabold text-rose-600 mb-1.5 flex items-center gap-1.5">
+                    <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span> 點擊召喚「錐體」(尖塔 / 屋頂)
+                </div>
+                <div class="grid grid-cols-2 gap-1.5">
+                    <button data-spawn="pyramid3" class="spawn-btn touch-btn p-2 rounded-xl bg-slate-50 hover:bg-rose-50 active:bg-rose-100 border border-slate-200 hover:border-rose-400 flex items-center gap-2 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center font-black text-xs shrink-0">3錐</div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">三角錐</div>
+                            <div class="text-[10px] text-slate-500">4面・6邊</div>
+                        </div>
+                    </button>
+                    <button data-spawn="pyramid4" class="spawn-btn touch-btn p-2 rounded-xl bg-slate-50 hover:bg-rose-50 active:bg-rose-100 border border-slate-200 hover:border-rose-400 flex items-center gap-2 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center font-black text-xs shrink-0">4錐</div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">四角錐</div>
+                            <div class="text-[10px] text-slate-500">金字塔屋頂</div>
+                        </div>
+                    </button>
+                    <button data-spawn="pyramid5" class="spawn-btn touch-btn p-2 rounded-xl bg-slate-50 hover:bg-rose-50 active:bg-rose-100 border border-slate-200 hover:border-rose-400 flex items-center gap-2 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center font-black text-xs shrink-0">5錐</div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">五角錐</div>
+                            <div class="text-[10px] text-slate-500">6面・10邊</div>
+                        </div>
+                    </button>
+                    <button data-spawn="pyramid6" class="spawn-btn touch-btn p-2 rounded-xl bg-slate-50 hover:bg-rose-50 active:bg-rose-100 border border-slate-200 hover:border-rose-400 flex items-center gap-2 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-rose-100 text-rose-700 flex items-center justify-center font-black text-xs shrink-0">6錐</div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">六角錐</div>
+                            <div class="text-[10px] text-slate-500">六角塔尖</div>
+                        </div>
+                    </button>
+                    <button data-spawn="cone" class="spawn-btn touch-btn col-span-2 p-2 rounded-xl bg-slate-50 hover:bg-rose-50 active:bg-rose-100 border border-slate-200 hover:border-rose-400 flex items-center gap-2.5 text-left">
+                        <div class="w-9 h-9 rounded-lg bg-rose-600 text-white flex items-center justify-center shrink-0">
+                            <i class="ph-bold ph-cone text-lg"></i>
+                        </div>
+                        <div>
+                            <div class="text-xs font-bold text-slate-900">圓錐 (城堡圓尖塔屋頂)</div>
+                            <div class="text-[10px] text-slate-500">1圓底 + 1曲面（展開為扇形）</div>
+                        </div>
+                    </button>
+                </div>
+            </div>
+
+            <!-- 全域展開與場景清理 -->
+            <div class="border-t border-slate-200 pt-2.5 grid grid-cols-2 gap-1.5">
+                <button id="btn-all-unfold" class="touch-btn px-2.5 rounded-xl bg-purple-50 hover:bg-purple-100 text-purple-700 text-xs font-bold flex items-center justify-center gap-1 border border-purple-200">
+                    <i class="ph-bold ph-map-trifold text-base"></i>
+                    <span>全部展開</span>
+                </button>
+                <button id="btn-clear-all" class="touch-btn px-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 text-xs font-bold flex items-center justify-center gap-1 border border-red-200">
+                    <i class="ph-bold ph-broom text-base"></i>
+                    <span>清空重蓋</span>
+                </button>
+            </div>
+        </div>
+    </aside>
+
+    <!-- ========================================================= -->
+    <!-- 右側抽屜：幾何教學卡、一鍵展開圖、建材尺寸預設與顏色面板      -->
+    <!-- ========================================================= -->
+    <aside id="right-drawer" class="fixed top-[4.6rem] right-2.5 bottom-[5.2rem] w-72 sm:w-80 z-20 flex flex-col pointer-events-none transition-transform duration-300">
+        
+        <!-- 未選取時的引導卡 -->
+        <div id="empty-selection-card" class="glass-panel rounded-2xl p-5 text-center pointer-events-auto hidden">
+            <div class="w-14 h-14 rounded-2xl bg-blue-50 text-blue-500 flex items-center justify-center mx-auto mb-3">
+                <i class="ph-duotone ph-hand-tap text-3xl"></i>
+            </div>
+            <h3 class="text-sm font-extrabold text-slate-800 mb-1">用手指點選任一積木！</h3>
+            <p class="text-xs text-slate-500 leading-relaxed">
+                點選積木後可直接拖曳自動爬上高塔堆疊、拉動頭頂的 <strong>藍黃升降球</strong> 調整高度，或在此將它<strong>一鍵攤平為展開圖</strong>！
+            </p>
+        </div>
+
+        <!-- 選取時的屬性控制面板 -->
+        <div id="inspector-card" class="glass-panel rounded-2xl p-3 flex flex-col gap-3 overflow-y-auto max-h-full pointer-events-auto">
+            
+            <!-- 1. 可摺疊幾何性質教學卡 -->
+            <div class="bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-xl p-3 shadow">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2">
+                        <span id="info-category-badge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-500/30 text-blue-200 border border-blue-400/30">柱體</span>
+                        <h3 id="info-name" class="text-sm font-extrabold">四角柱</h3>
+                    </div>
+                    <button id="btn-toggle-edu-detail" class="text-xs text-slate-300 hover:text-white px-1.5 py-0.5 rounded bg-white/10">
+                        收合資訊
+                    </button>
+                </div>
+
+                <div id="edu-detail-body" class="mt-2 pt-2 border-t border-slate-700/70">
+                    <div class="text-xs text-slate-300 mb-2 flex items-center justify-between">
+                        <span>底面：<strong id="info-base-shape" class="text-white">正四邊形</strong></span>
+                        <span>側面：<strong id="info-side-shape" class="text-white">長方形</strong></span>
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5 bg-slate-950/55 rounded-lg p-1.5 text-center border border-slate-700/60">
+                        <div>
+                            <div class="text-[10px] text-slate-400">頂點 (V)</div>
+                            <div id="info-vertices" class="text-sm font-black text-amber-400">8</div>
+                        </div>
+                        <div class="border-x border-slate-700/60">
+                            <div class="text-[10px] text-slate-400">邊 (E)</div>
+                            <div id="info-edges" class="text-sm font-black text-sky-400">12</div>
+                        </div>
+                        <div>
+                            <div class="text-[10px] text-slate-400">面 (F)</div>
+                            <div id="info-faces" class="text-sm font-black text-emerald-400">6</div>
+                        </div>
+                    </div>
+                    <div id="info-euler" class="text-[11px] text-slate-300 mt-1.5 text-center font-medium">
+                        歐拉公式：V - E + F = 8 - 12 + 6 = 2
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. 數學透視與一鍵動畫展開圖 (加大觸控滑桿) -->
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200/90 flex flex-col gap-2.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                        <i class="ph-bold ph-map-trifold text-purple-600 text-base"></i> 透視與展開圖動畫
+                    </span>
+                    <button id="btn-single-xray" class="touch-btn !min-h-[2.2rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white text-slate-700 border border-slate-300 shadow-sm">
+                        <i class="ph-bold ph-cube-transparent"></i>
+                        <span>透視：關</span>
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-2 gap-2">
+                    <button id="btn-unfold-anim" class="touch-btn px-3 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 text-white text-xs font-extrabold flex items-center justify-center gap-1.5 shadow-sm">
+                        <i class="ph-bold ph-arrows-out-simple text-base"></i> 一鍵展開圖
+                    </button>
+                    <button id="btn-fold-anim" class="touch-btn px-3 rounded-xl bg-white hover:bg-slate-100 text-slate-800 text-xs font-extrabold flex items-center justify-center gap-1.5 border border-slate-300">
+                        <i class="ph-bold ph-arrows-in-simple text-base"></i> 收合回立體
+                    </button>
+                </div>
+
+                <div>
+                    <div class="flex justify-between text-xs mb-0.5">
+                        <span class="font-bold text-slate-600">手指拉動展開進度</span>
+                        <span id="label-unfold-pct" class="font-black text-indigo-600">0%</span>
+                    </div>
+                    <input id="slider-unfold" type="range" min="0" max="100" step="1" value="0" class="w-full">
+                </div>
+            </div>
+
+            <!-- 3. 城堡建材比例預設 + 尺寸滑桿 -->
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200/90 flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                        <i class="ph-bold ph-ruler text-emerald-600 text-base"></i> 建材形狀預設與尺寸
+                    </span>
+                </div>
+
+                <!-- 5 種城堡建材快速造型預設按鈕 -->
+                <div class="grid grid-cols-5 gap-1">
+                    <button data-preset="standard" class="preset-size-btn touch-btn !min-h-[2.2rem] rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-bold text-slate-700">標準</button>
+                    <button data-preset="tall" class="preset-size-btn touch-btn !min-h-[2.2rem] rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-bold text-slate-700">高塔柱</button>
+                    <button data-preset="wall" class="preset-size-btn touch-btn !min-h-[2.2rem] rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-bold text-slate-700">厚城牆</button>
+                    <button data-preset="spire" class="preset-size-btn touch-btn !min-h-[2.2rem] rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-bold text-slate-700">尖塔頂</button>
+                    <button data-preset="base" class="preset-size-btn touch-btn !min-h-[2.2rem] rounded-lg bg-white hover:bg-emerald-50 border border-slate-200 text-[11px] font-bold text-slate-700">大基座</button>
+                </div>
+
+                <div>
+                    <div class="flex justify-between text-xs">
+                        <span class="font-semibold text-slate-600">底面寬度/半徑 (R)</span>
+                        <span id="label-radius" class="font-mono font-bold text-slate-900">1.0</span>
+                    </div>
+                    <input id="slider-radius" type="range" min="0.4" max="2.6" step="0.1" value="1.0" class="w-full">
+                </div>
+
+                <div>
+                    <div class="flex justify-between text-xs">
+                        <span class="font-semibold text-slate-600">立體高度 (H)</span>
+                        <span id="label-height" class="font-mono font-bold text-slate-900">1.6</span>
+                    </div>
+                    <input id="slider-height" type="range" min="0.5" max="3.8" step="0.1" value="1.6" class="w-full">
+                </div>
+
+                <div id="depth-slider-wrap">
+                    <div class="flex justify-between text-xs">
+                        <span class="font-semibold text-slate-600">前後厚度比例 (蓋長城牆用)</span>
+                        <span id="label-depth" class="font-mono font-bold text-slate-900">1.0x</span>
+                    </div>
+                    <input id="slider-depth" type="range" min="0.4" max="2.2" step="0.1" value="1.0" class="w-full">
+                </div>
+            </div>
+
+            <!-- 4. 教學亮彩與城堡建材色票 -->
+            <div class="bg-slate-50 rounded-xl p-3 border border-slate-200/90 flex flex-col gap-2">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                        <i class="ph-bold ph-palette text-pink-600 text-base"></i> 建材與教學色票
+                    </span>
+                    <div class="flex items-center gap-1.5">
+                        <label for="color-picker" class="text-xs font-semibold text-slate-500">自訂</label>
+                        <input id="color-picker" type="color" value="#3b82f6" class="w-7 h-7 rounded cursor-pointer border-0 p-0 bg-transparent">
+                    </div>
+                </div>
+
+                <div id="color-swatches" class="grid grid-cols-8 gap-1.5">
+                    <!-- JS 生成 16 色（含亮彩教學色與石磚灰、城牆米白、紅磚、木門棕、皇家藍、黃金尖塔等） -->
+                </div>
+
+                <label class="flex items-center gap-2.5 pt-1 cursor-pointer select-none">
+                    <input id="chk-distinct-base" type="checkbox" checked class="w-5 h-5 text-blue-600 rounded border-slate-300">
+                    <span class="text-xs font-bold text-slate-700">區分「底面」與「側面」顏色</span>
+                </label>
+            </div>
+        </div>
+    </aside>
+
+    <!-- ========================================================= -->
+    <!-- 底部中央：觸控快捷建造工具列（往上疊一個、升降、旋轉、復原） -->
+    <!-- ========================================================= -->
+    <div id="bottom-build-bar" class="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 shadow-xl max-w-[96vw] overflow-x-auto">
+        <button id="btn-stack-up" class="touch-btn px-3 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 text-white text-xs font-extrabold flex items-center gap-1.5 shrink-0 shadow-sm" title="複製目前選取的積木並直接疊到它的正上方！蓋高塔超快！">
+            <i class="ph-bold ph-stack-plus text-base"></i>
+            <span>往上疊一個</span>
+        </button>
+
+        <button id="btn-duplicate" class="touch-btn px-2.5 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-800 text-xs font-bold flex items-center gap-1 shrink-0" title="在旁邊複製一個相同積木">
+            <i class="ph-bold ph-copy text-base"></i>
+            <span>複製</span>
+        </button>
+
+        <div class="h-6 w-px bg-slate-300 mx-0.5 shrink-0"></div>
+
+        <button id="btn-move-up" class="touch-btn px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold flex items-center gap-1 shrink-0" title="將選取積木垂直升高">
+            <i class="ph-bold ph-arrow-fat-up text-base"></i>
+            <span>升高</span>
+        </button>
+
+        <button id="btn-move-down" class="touch-btn px-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold flex items-center gap-1 shrink-0" title="將選取積木垂直降低或貼齊下方表面">
+            <i class="ph-bold ph-arrow-fat-down text-base"></i>
+            <span>貼地/降下</span>
+        </button>
+
+        <button id="btn-rot-y45" class="touch-btn px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1 shrink-0" title="水平旋轉 45 度">
+            <i class="ph-bold ph-arrow-clockwise text-base"></i>
+            <span>轉45°</span>
+        </button>
+
+        <button id="btn-rot-tilt" class="touch-btn px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1 shrink-0" title="側翻 90 度（可把柱體橫放當橋樑或拱門）">
+            <i class="ph-bold ph-arrows-Clockwise text-base"></i>
+            <span>橫放90°</span>
+        </button>
+
+        <button id="btn-rot-upright" class="touch-btn px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1 shrink-0" title="將歪斜的積木一鍵重新擺正">
+            <i class="ph-bold ph-arrows-out-line-vertical text-base"></i>
+            <span>擺正</span>
+        </button>
+
+        <div class="h-6 w-px bg-slate-300 mx-0.5 shrink-0"></div>
+
+        <button id="btn-undo" class="touch-btn px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold flex items-center gap-1 shrink-0 disabled:opacity-40" title="復原上一步操作 (Undo)">
+            <i class="ph-bold ph-arrow-u-up-left text-base"></i>
+            <span>復原</span>
+        </button>
+
+        <button id="btn-delete" class="touch-btn px-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 text-xs font-bold flex items-center gap-1 shrink-0" title="刪除選取積木">
+            <i class="ph-bold ph-trash text-base"></i>
+            <span class="hidden sm:inline">刪除</span>
+        </button>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- 右下角：電子白板單指視角縮放與方位輔助列                     -->
+    <!-- ========================================================= -->
+    <div class="fixed bottom-3 right-2.5 z-20 glass-panel rounded-2xl p-1.5 flex items-center gap-1 shadow-lg">
+        <button id="btn-zoom-in" class="touch-btn w-11 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-800 flex items-center justify-center font-bold" title="放大視角（電子白板單指友善）">
+            <i class="ph-bold ph-magnifying-glass-plus text-lg"></i>
+        </button>
+        <button id="btn-zoom-out" class="touch-btn w-11 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-800 flex items-center justify-center font-bold" title="縮小視角">
+            <i class="ph-bold ph-magnifying-glass-minus text-lg"></i>
+        </button>
+        <button id="btn-cam-cycle" class="touch-btn px-2.5 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-800 text-xs font-bold flex items-center gap-1" title="循環切換：立體斜視 / 正面視角 / 俯視展開圖視角">
+            <i class="ph-bold ph-video-camera text-base"></i>
+            <span id="label-cam-view">斜視</span>
+        </button>
+        <button id="btn-cam-home" class="touch-btn w-11 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 flex items-center justify-center" title="重設回預設中心視角">
+            <i class="ph-bold ph-house text-lg"></i>
+        </button>
+    </div>
+
+    <!-- 浮動教學提示訊息 (Toast) -->
+    <div id="toast-bar" class="fixed top-[4.8rem] left-1/2 -translate-x-1/2 z-30 glass-panel px-4 py-2 rounded-full text-xs font-bold text-slate-800 flex items-center gap-2 pointer-events-none transition-opacity duration-300 shadow-md max-w-[90vw]">
+        <i class="ph-fill ph-sparkle text-amber-500 text-base shrink-0"></i>
+        <span id="toast-text" class="truncate">手指直接拖曳積木即可移動並自動爬上柱體堆疊！拉動積木上方的「黃色升降球」可自由調整高度。</span>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- 觸控與課堂教學說明彈窗                                     -->
+    <!-- ========================================================= -->
+    <div id="help-modal" class="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm hidden items-center justify-center p-4">
+        <div class="bg-white rounded-3xl max-w-xl w-full p-6 shadow-2xl border border-slate-200">
+            <div class="flex items-center justify-between border-b border-slate-100 pb-3 mb-4">
+                <div class="flex items-center gap-2.5">
+                    <div class="w-10 h-10 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center">
+                        <i class="ph-bold ph-hand-pointing text-2xl"></i>
+                    </div>
+                    <div>
+                        <h3 class="text-base font-black text-slate-900">平板觸控、電子白板與蓋城堡指南</h3>
+                        <p class="text-xs text-slate-500">100% 純手指無障礙操作，完全不需鍵盤！</p>
+                    </div>
+                </div>
+                <button id="btn-close-help" class="touch-btn w-10 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500">
+                    <i class="ph-bold ph-x text-xl"></i>
+                </button>
+            </div>
+            <div class="space-y-3 text-xs sm:text-sm text-slate-600 leading-relaxed max-h-[62vh] overflow-y-auto pr-1">
+                <div class="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-100">
+                    <div class="font-extrabold text-blue-900 mb-1">👆 1. 純手指直覺移動、自動攀爬與 3D 懸浮手把</div>
+                    <ul class="list-disc list-inside space-y-1">
+                        <li><strong>自動攀爬堆疊</strong>：手指按住圓錐或角柱直接滑到另一根柱體上方，它會<strong>自動爬上頂面並置中磁吸</strong>，一秒蓋好屋頂！</li>
+                        <li><strong>3D 垂直升降球 & 旋轉環</strong>：點選積木時，頭頂會出現<strong>黃色升降拉桿球</strong>（單指上下拉動即可自由升降高度），底部出現<strong>藍色旋轉環</strong>（單指左右撥動即可旋轉角度）。</li>
+                        <li><strong>單指與雙指視角</strong>：單指滑動空白處可旋轉視角；雙指開合可縮放，也可直接使用右下角 <strong>🔍+ / 🔍-</strong> 大按鈕單指縮放。</li>
+                    </ul>
+                </div>
+                <div class="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-100">
+                    <div class="font-extrabold text-amber-900 mb-1">🏰 2. 蓋城堡技巧與雙物理模式</div>
+                    <ul class="list-disc list-inside space-y-1">
+                        <li><strong>穩固建造模式（預設）</strong>：積木疊好放手後自動穩定不搖晃，疊 4 層高塔也不怕誤觸碰倒！蓋好後可點選頂部<strong>「投球測試」</strong>檢驗結構。</li>
+                        <li><strong>往上疊一個</strong>：點選底部工具列的「往上疊一個」，可瞬間在柱體頂端再疊一層相同積木！</li>
+                    </ul>
+                </div>
+                <div class="p-3.5 rounded-2xl bg-purple-50/80 border border-purple-100">
+                    <div class="font-extrabold text-purple-900 mb-1">📐 3. 數學透視虛線、動態展開圖與 5 大場景</div>
+                    <ul class="list-disc list-inside space-y-1">
+                        <li>支援隨時切換<strong>網格、木質課桌、陽光草原、城堡廣場、教室黑板</strong>背景，並對任意柱體與錐體進行<strong>透視虛線觀察</strong>與<strong>一鍵展開圖動畫</strong>。</li>
+                    </ul>
+                </div>
+            </div>
+            <div class="mt-5 flex justify-end">
+                <button id="btn-ok-help" class="touch-btn px-6 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-extrabold shadow-md">
+                    開始動手蓋城堡！
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ========================================================= -->
+    <!-- 主程式邏輯 (Three.js + Cannon-es)                          -->
+    <!-- ========================================================= -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import * as CANNON from 'cannon-es';
+
+        // ==========================================
+        // 1. 幾何資料庫與教學/城堡建材色票定義
+        // ==========================================
+        const SHAPE_CONFIGS = {
+            prism3:   { name: '三角柱', category: '柱體', type: 'prism', n: 3, baseName: '正三角形', sideName: '長方形', V: 6, E: 9, F: 5, defaultColor: '#3b82f6', defaultR: 1.0, defaultH: 1.5 },
+            prism4:   { name: '四角柱 (方塊城牆)', category: '柱體', type: 'prism', n: 4, baseName: '四邊形', sideName: '長方形', V: 8, E: 12, F: 6, defaultColor: '#94a3b8', defaultR: 1.05, defaultH: 1.5 },
+            prism5:   { name: '五角柱', category: '柱體', type: 'prism', n: 5, baseName: '正五邊形', sideName: '長方形', V: 10, E: 15, F: 7, defaultColor: '#10b981', defaultR: 1.05, defaultH: 1.5 },
+            prism6:   { name: '六角柱 (主堡塔身)', category: '柱體', type: 'prism', n: 6, baseName: '正六邊形', sideName: '長方形', V: 12, E: 18, F: 8, defaultColor: '#cbd5e1', defaultR: 1.15, defaultH: 1.6 },
+            cylinder: { name: '圓柱 (角樓高塔)', category: '柱體', type: 'cylinder', n: 36, baseName: '圓形', sideName: '曲面 (展開為長方形)', V: '0 (曲面)', E: '2 (圓周)', F: '3 (2底+1側)', defaultColor: '#e2e8f0', defaultR: 0.85, defaultH: 1.8 },
+            pyramid3: { name: '三角錐', category: '錐體', type: 'pyramid', n: 3, baseName: '正三角形', sideName: '等腰三角形', V: 4, E: 6, F: 4, defaultColor: '#f43f5e', defaultR: 1.1, defaultH: 1.6 },
+            pyramid4: { name: '四角錐 (金字塔頂)', category: '錐體', type: 'pyramid', n: 4, baseName: '四邊形', sideName: '等腰三角形', V: 5, E: 8, F: 5, defaultColor: '#f59e0b', defaultR: 1.15, defaultH: 1.5 },
+            pyramid5: { name: '五角錐', category: '錐體', type: 'pyramid', n: 5, baseName: '正五邊形', sideName: '等腰三角形', V: 6, E: 10, F: 6, defaultColor: '#eab308', defaultR: 1.1, defaultH: 1.6 },
+            pyramid6: { name: '六角錐 (主堡塔尖)', category: '錐體', type: 'pyramid', n: 6, baseName: '正六邊形', sideName: '等腰三角形', V: 7, E: 12, F: 7, defaultColor: '#2563eb', defaultR: 1.25, defaultH: 1.7 },
+            cone:     { name: '圓錐 (圓尖塔屋頂)', category: '錐體', type: 'cone', n: 36, baseName: '圓形', sideName: '曲面 (展開為扇形)', V: '1 (頂點)', E: '1 (圓周)', F: '2 (1底+1側)', defaultColor: '#dc2626', defaultR: 1.0, defaultH: 1.6 }
+        };
+
+        // 結合亮彩幾何教學色 + 城堡建築材質色票 (石牆灰、砂岩米、紅磚、皇家藍屋頂、黃金尖塔、木門棕等)
+        const COLOR_PALETTE = [
+            '#3b82f6', '#0ea5e9', '#10b981', '#eab308', '#f97316', '#ef4444', '#ec4899', '#8b5cf6',
+            '#e2e8f0', '#94a3b8', '#64748b', '#d6c7b2', '#b45309', '#991b1b', '#1d4ed8', '#fbbf24'
+        ];
+
+        // ==========================================
+        // 2. Three.js 場景、相機、渲染器與物理世界初始化
+        // ==========================================
+        const container = document.getElementById('canvas-container');
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color('#eef2f6');
+
+        const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 260);
+        camera.position.set(10, 9.5, 13);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        container.appendChild(renderer.domElement);
+
+        // 燈光系統
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.72);
+        scene.add(ambientLight);
+
+        const hemiLight = new THREE.HemisphereLight(0xffffff, 0xcbd5e1, 0.48);
+        hemiLight.position.set(0, 25, 0);
+        scene.add(hemiLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 1.08);
+        dirLight.position.set(15, 26, 16);
+        dirLight.castShadow = true;
+        dirLight.shadow.mapSize.width = 2048;
+        dirLight.shadow.mapSize.height = 2048;
+        dirLight.shadow.camera.near = 1;
+        dirLight.shadow.camera.far = 75;
+        const shadowD = 22;
+        dirLight.shadow.camera.left = -shadowD;
+        dirLight.shadow.camera.right = shadowD;
+        dirLight.shadow.camera.top = shadowD;
+        dirLight.shadow.camera.bottom = -shadowD;
+        dirLight.shadow.bias = -0.0005;
+        scene.add(dirLight);
+
+        // OrbitControls 觸控雙棲最佳化設定
+        const orbitControls = new OrbitControls(camera, renderer.domElement);
+        orbitControls.enableDamping = true;
+        orbitControls.dampingFactor = 0.08;
+        orbitControls.maxPolarAngle = Math.PI / 2 - 0.02;
+        orbitControls.minDistance = 3.5;
+        orbitControls.maxDistance = 52;
+        orbitControls.target.set(0, 1.2, 0);
+        orbitControls.touches = {
+            ONE: THREE.TOUCH.ROTATE,
+            TWO: THREE.TOUCH.DOLLY_PAN
+        };
+
+        // Cannon-es 物理引擎世界
+        const world = new CANNON.World();
+        world.gravity.set(0, -20, 0);
+        world.broadphase = new CANNON.SAPBroadphase(world);
+        world.allowSleep = true;
+        world.solver.iterations = 16;
+
+        const defaultPhysMat = new CANNON.Material('solidMat');
+        const contactMat = new CANNON.ContactMaterial(defaultPhysMat, defaultPhysMat, {
+            friction: 0.72,
+            restitution: 0.02,
+            contactEquationStiffness: 1e7,
+            contactEquationRelaxation: 4
+        });
+        world.addContactMaterial(contactMat);
+        world.defaultContactMaterial = contactMat;
+
+        const groundBody = new CANNON.Body({
+            mass: 0,
+            shape: new CANNON.Plane(),
+            material: defaultPhysMat
+        });
+        groundBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0);
+        world.addBody(groundBody);
+
+        // ==========================================
+        // 3. 多樣化 3D 沉浸式背景場景系統（5 種程序化材質與 3D 裝飾模型）
+        // ==========================================
+        const environmentGroup = new THREE.Group();
+        scene.add(environmentGroup);
+
+        // 主地板 Mesh
+        const floorGeo = new THREE.PlaneGeometry(110, 110);
+        const floorMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85, metalness: 0.04 });
+        const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+        floorMesh.rotation.x = -Math.PI / 2;
+        floorMesh.receiveShadow = true;
+        scene.add(floorMesh);
+
+        // 可獨立開關的輔助對齊格線
+        let gridHelper = new THREE.GridHelper(40, 40, 0x94a3b8, 0xcbd5e1);
+        gridHelper.position.y = 0.006;
+        gridHelper.material.transparent = true;
+        gridHelper.material.opacity = 0.65;
+        scene.add(gridHelper);
+
+        let currentTheme = 'grid';
+        let showGridOverlay = true;
+        const cachedTextures = {};
+
+        // 程序化產生高品質 CanvasTexture（免外部圖片）
+        function getProceduralTexture(type) {
+            if (cachedTextures[type]) return cachedTextures[type];
+
+            const canvas = document.createElement('canvas');
+            canvas.width = 512;
+            canvas.height = 512;
+            const ctx = canvas.getContext('2d');
+
+            if (type === 'wood') {
+                // 溫暖實木課桌面木紋
+                ctx.fillStyle = '#c89d6c';
+                ctx.fillRect(0, 0, 512, 512);
+                for (let i = 0; i < 80; i++) {
+                    ctx.fillStyle = i % 2 === 0 ? 'rgba(160, 108, 58, 0.14)' : 'rgba(225, 185, 138, 0.14)';
+                    const y = (i / 80) * 512;
+                    ctx.fillRect(0, y, 512, 4 + (i % 5) * 2);
+                }
+                // 木板拼接縫與細微木節紋理
+                ctx.strokeStyle = 'rgba(115, 72, 34, 0.28)';
+                ctx.lineWidth = 2;
+                for (let row = 1; row < 4; row++) {
+                    ctx.beginPath();
+                    ctx.moveTo(0, row * 128);
+                    ctx.lineTo(512, row * 128);
+                    ctx.stroke();
+                }
+                for (let g = 0; g < 140; g++) {
+                    ctx.strokeStyle = 'rgba(120, 75, 35, 0.09)';
+                    ctx.beginPath();
+                    const sy = Math.random() * 512;
+                    ctx.moveTo(0, sy);
+                    ctx.bezierCurveTo(170, sy + (Math.random() - 0.5) * 18, 340, sy + (Math.random() - 0.5) * 18, 512, sy);
+                    ctx.stroke();
+                }
+            } else if (type === 'grass') {
+                // 陽光綠茵草地紋理
+                ctx.fillStyle = '#65a34e';
+                ctx.fillRect(0, 0, 512, 512);
+                for (let i = 0; i < 2800; i++) {
+                    const x = Math.random() * 512;
+                    const y = Math.random() * 512;
+                    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(122, 184, 88, 0.38)' : 'rgba(77, 133, 56, 0.32)';
+                    ctx.fillRect(x, y, 3, 7);
+                }
+            } else if (type === 'cobble') {
+                // 城堡中世紀石板廣場磚紋
+                ctx.fillStyle = '#94a3b8';
+                ctx.fillRect(0, 0, 512, 512);
+                const rows = 8;
+                const cols = 4;
+                const bh = 512 / rows;
+                const bw = 512 / cols;
+                for (let r = 0; r < rows; r++) {
+                    const offset = (r % 2) * (bw / 2);
+                    for (let c = -1; c <= cols; c++) {
+                        const x = c * bw + offset;
+                        const y = r * bh;
+                        const shade = 198 + Math.floor((Math.sin(r * 7 + c * 13) * 0.5 + 0.5) * 28);
+                        ctx.fillStyle = `rgb(${shade - 6}, ${shade}, ${shade + 8})`;
+                        ctx.strokeStyle = '#64748b';
+                        ctx.lineWidth = 4;
+                        ctx.beginPath();
+                        ctx.roundRect(x + 3, y + 3, bw - 6, bh - 6, 8);
+                        ctx.fill();
+                        ctx.stroke();
+                    }
+                }
+            } else if (type === 'chalk') {
+                // 墨綠教室黑板粉筆質感
+                ctx.fillStyle = '#193829';
+                ctx.fillRect(0, 0, 512, 512);
+                for (let i = 0; i < 1200; i++) {
+                    ctx.fillStyle = 'rgba(255, 255, 255, 0.03)';
+                    ctx.fillRect(Math.random() * 512, Math.random() * 512, 10, 2);
+                }
+            }
+
+            const tex = new THREE.CanvasTexture(canvas);
+            tex.wrapS = THREE.RepeatWrapping;
+            tex.wrapT = THREE.RepeatWrapping;
+            tex.repeat.set(type === 'wood' ? 6 : 14, type === 'wood' ? 6 : 14);
+            tex.colorSpace = THREE.SRGBColorSpace;
+            cachedTextures[type] = tex;
+            return tex;
+        }
+
+        function clearEnvironmentProps() {
+            environmentGroup.traverse(obj => {
+                if (obj.geometry) obj.geometry.dispose();
+                if (obj.material) {
+                    if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+                    else obj.material.dispose();
+                }
+            });
+            while (environmentGroup.children.length > 0) {
+                environmentGroup.remove(environmentGroup.children[0]);
+            }
+        }
+
+        function rebuildGridOverlay(colorCenter, colorGrid, opacity) {
+            scene.remove(gridHelper);
+            gridHelper.geometry.dispose();
+            gridHelper.material.dispose();
+            gridHelper = new THREE.GridHelper(40, 40, colorCenter, colorGrid);
+            gridHelper.position.y = 0.008;
+            gridHelper.material.transparent = true;
+            gridHelper.material.opacity = opacity;
+            gridHelper.visible = showGridOverlay;
+            scene.add(gridHelper);
+        }
+
+        // 切換 5 種沉浸式 3D 背景主題
+        function applyEnvironmentTheme(themeName) {
+            currentTheme = themeName;
+            clearEnvironmentProps();
+
+            if (themeName === 'grid') {
+                // 1. 經典 3D 數學網格
+                scene.background = new THREE.Color('#eef2f6');
+                scene.fog = new THREE.FogExp2('#eef2f6', 0.012);
+                floorMat.map = null;
+                floorMat.color.set('#f8fafc');
+                floorMat.roughness = 0.85;
+                floorMat.needsUpdate = true;
+                rebuildGridOverlay(0x64748b, 0xcbd5e1, 0.72);
+                ambientLight.intensity = 0.75;
+                dirLight.color.set(0xffffff);
+
+            } else if (themeName === 'desk') {
+                // 2. 木質課桌面（帶桌緣與外圍不干擾操作區的巨大立體鉛筆、直尺與橡皮擦）
+                scene.background = new THREE.Color('#fef3c7');
+                scene.fog = new THREE.FogExp2('#fef3c7', 0.009);
+                floorMat.map = getProceduralTexture('wood');
+                floorMat.color.set('#ffffff');
+                floorMat.roughness = 0.62;
+                floorMat.needsUpdate = true;
+                rebuildGridOverlay(0x78350f, 0x92400e, 0.25);
+                ambientLight.intensity = 0.8;
+                dirLight.color.set(0xfffbeb);
+
+                // 立體木桌邊框
+                const borderMat = new THREE.MeshStandardMaterial({ color: 0x78471e, roughness: 0.7 });
+                const rimN = new THREE.Mesh(new THREE.BoxGeometry(38, 0.5, 1.2), borderMat);
+                rimN.position.set(0, 0.2, -18.5);
+                environmentGroup.add(rimN);
+
+                // 角落裝飾：3D 六角柱黃桿鉛筆 + 圓錐筆尖（呼應柱體與錐體！）
+                const pencilGroup = new THREE.Group();
+                const bodyMesh = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.45, 0.45, 9, 6),
+                    new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.4 })
+                );
+                bodyMesh.rotation.z = Math.PI / 2;
+                const woodTip = new THREE.Mesh(
+                    new THREE.ConeGeometry(0.45, 1.4, 16),
+                    new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.7 })
+                );
+                woodTip.rotation.z = -Math.PI / 2;
+                woodTip.position.x = 5.2;
+                const leadTip = new THREE.Mesh(
+                    new THREE.ConeGeometry(0.16, 0.5, 16),
+                    new THREE.MeshStandardMaterial({ color: 0x1e293b })
+                );
+                leadTip.rotation.z = -Math.PI / 2;
+                leadTip.position.x = 5.65;
+                const eraserEnd = new THREE.Mesh(
+                    new THREE.CylinderGeometry(0.46, 0.46, 1.1, 20),
+                    new THREE.MeshStandardMaterial({ color: 0xfb7185 })
+                );
+                eraserEnd.rotation.z = Math.PI / 2;
+                eraserEnd.position.x = -5.05;
+                pencilGroup.add(bodyMesh, woodTip, leadTip, eraserEnd);
+                pencilGroup.position.set(-10, 0.45, -13.5);
+                pencilGroup.rotation.y = 0.22;
+                pencilGroup.traverse(m => { if (m.isMesh) m.castShadow = true; });
+                environmentGroup.add(pencilGroup);
+
+                // 角落裝飾：3D 教學直尺與橡皮擦（四角柱）
+                const ruler = new THREE.Mesh(
+                    new THREE.BoxGeometry(11, 0.14, 1.6),
+                    new THREE.MeshStandardMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.82 })
+                );
+                ruler.position.set(9.5, 0.08, -13.5);
+                ruler.rotation.y = -0.15;
+                environmentGroup.add(ruler);
+
+                const eraserBlock = new THREE.Mesh(
+                    new THREE.BoxGeometry(2.2, 0.7, 1.3),
+                    new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.5 })
+                );
+                const eraserSleeve = new THREE.Mesh(
+                    new THREE.BoxGeometry(1.4, 0.74, 1.34),
+                    new THREE.MeshStandardMaterial({ color: 0x2563eb })
+                );
+                eraserBlock.position.set(-13.5, 0.35, -10.5);
+                eraserSleeve.position.set(-13.3, 0.35, -10.5);
+                eraserBlock.castShadow = true;
+                environmentGroup.add(eraserBlock, eraserSleeve);
+
+            } else if (themeName === 'meadow') {
+                // 3. 陽光大草原（藍天白雲、遠山，以及由「圓柱樹幹＋圓錐樹冠」組成的幾何小樹！）
+                scene.background = new THREE.Color('#bae6fd');
+                scene.fog = new THREE.FogExp2('#bae6fd', 0.008);
+                floorMat.map = getProceduralTexture('grass');
+                floorMat.color.set('#ffffff');
+                floorMat.roughness = 0.9;
+                floorMat.needsUpdate = true;
+                rebuildGridOverlay(0xffffff, 0xe2e8f0, 0.28);
+                ambientLight.intensity = 0.82;
+                dirLight.color.set(0xfffef0);
+
+                // 幾何小樹（圓柱 + 雙層圓錐，放置在外圈半徑 15~22 處不干擾中央建造）
+                const treePositions = [
+                    [-14, -12, 1.1], [-16, 4, 0.9], [14, -13, 1.2], [16, -3, 1.0],
+                    [-11, -16, 0.85], [11, 14, 1.05], [-15, 13, 1.15]
+                ];
+                const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.8 });
+                const leafMat1 = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.7 });
+                const leafMat2 = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.7 });
+
+                treePositions.forEach(([tx, tz, s]) => {
+                    const tree = new THREE.Group();
+                    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.32 * s, 0.4 * s, 1.6 * s, 12), trunkMat);
+                    trunk.position.y = 0.8 * s;
+                    const cone1 = new THREE.Mesh(new THREE.ConeGeometry(1.45 * s, 2.4 * s, 10), leafMat1);
+                    cone1.position.y = 2.4 * s;
+                    const cone2 = new THREE.Mesh(new THREE.ConeGeometry(1.1 * s, 2.0 * s, 10), leafMat2);
+                    cone2.position.y = 3.6 * s;
+                    tree.add(trunk, cone1, cone2);
+                    tree.position.set(tx, 0, tz);
+                    tree.traverse(m => { if (m.isMesh) m.castShadow = true; });
+                    environmentGroup.add(tree);
+                });
+
+                // 遠景低多邊形山脈（角錐造型）與白雲
+                const hillMat = new THREE.MeshStandardMaterial({ color: 0x4ade80, roughness: 0.95 });
+                [[-24, -26, 9, 11], [0, -30, 13, 14], [24, -25, 10, 12]].forEach(([hx, hz, hr, hh]) => {
+                    const hill = new THREE.Mesh(new THREE.ConeGeometry(hr, hh, 7), hillMat);
+                    hill.position.set(hx, hh * 0.45, hz);
+                    environmentGroup.add(hill);
+                });
+
+                const cloudMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
+                [[-12, 14, -18], [10, 15, -20], [18, 13, -8]].forEach(([cx, cy, cz]) => {
+                    const cg = new THREE.Group();
+                    const c1 = new THREE.Mesh(new THREE.SphereGeometry(1.6, 12, 12), cloudMat);
+                    const c2 = new THREE.Mesh(new THREE.SphereGeometry(1.2, 12, 12), cloudMat);
+                    c2.position.set(1.4, -0.2, 0.2);
+                    const c3 = new THREE.Mesh(new THREE.SphereGeometry(1.1, 12, 12), cloudMat);
+                    c3.position.set(-1.3, -0.25, -0.1);
+                    cg.add(c1, c2, c3);
+                    cg.position.set(cx, cy, cz);
+                    environmentGroup.add(cg);
+                });
+
+            } else if (themeName === 'castle') {
+                // 4. 城堡石板廣場與外圍護城河框
+                scene.background = new THREE.Color('#dbeafe');
+                scene.fog = new THREE.FogExp2('#dbeafe', 0.009);
+                floorMat.map = getProceduralTexture('cobble');
+                floorMat.color.set('#ffffff');
+                floorMat.roughness = 0.78;
+                floorMat.needsUpdate = true;
+                rebuildGridOverlay(0x334155, 0x64748b, 0.32);
+                ambientLight.intensity = 0.78;
+                dirLight.color.set(0xfff7ed);
+
+                // 外圍藍色護城河水道與石橋邊框 (半徑 16 外圍)
+                const moatMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.2, metalness: 0.15 });
+                const stoneRimMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.8 });
+                const moatDist = 17.5;
+                const moatWidth = 3.2;
+                [
+                    [0, -moatDist, 38, moatWidth],
+                    [0, moatDist, 38, moatWidth],
+                    [-moatDist, 0, moatWidth, 32],
+                    [moatDist, 0, moatWidth, 32]
+                ].forEach(([mx, mz, mw, md]) => {
+                    const water = new THREE.Mesh(new THREE.PlaneGeometry(mw, md), moatMat);
+                    water.rotation.x = -Math.PI / 2;
+                    water.position.set(mx, 0.02, mz);
+                    environmentGroup.add(water);
+                });
+
+                // 四角裝飾矮石柱垛
+                [[-15, -15], [15, -15], [-15, 15], [15, 15]].forEach(([px, pz]) => {
+                    const post = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.2, 1.4), stoneRimMat);
+                    post.position.set(px, 0.6, pz);
+                    post.castShadow = true;
+                    environmentGroup.add(post);
+                });
+
+            } else if (themeName === 'chalkboard') {
+                // 5. 教室高對比黑板模式（展示白色透視虛線與展開圖極度清晰）
+                scene.background = new THREE.Color('#0f2419');
+                scene.fog = new THREE.FogExp2('#0f2419', 0.012);
+                floorMat.map = getProceduralTexture('chalk');
+                floorMat.color.set('#ffffff');
+                floorMat.roughness = 0.92;
+                floorMat.needsUpdate = true;
+                rebuildGridOverlay(0xa7f3d0, 0x34d399, 0.35);
+                ambientLight.intensity = 0.85;
+                dirLight.color.set(0xffffff);
+            }
+
+            // 同步更新所有現存積木的邊線顏色（黑板模式下自動加亮邊線對比）
+            entities.forEach(e => e.refreshEdgeContrast(themeName === 'chalkboard'));
+        }
+
+        // ==========================================
+        // 4. 3D 懸浮觸控手把 (On-Object Touch Gizmo: 頭頂垂直升降拉桿球 + 底部水平旋轉環)
+        //    與「落點投影圈 (Landing Preview Ring)」
+        // ==========================================
+        const touchGizmoGroup = new THREE.Group();
+        touchGizmoGroup.visible = false;
+        scene.add(touchGizmoGroup);
+
+        // (A) 頭頂垂直升降手把 (黃藍高對比大圓球 + 上下箭頭柱，單指直接上下拉動高度！)
+        const liftHandleGroup = new THREE.Group();
+        liftHandleGroup.userData.gizmoRole = 'lift';
+
+        const liftStemMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, depthTest: false });
+        const liftStem = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 12), liftStemMat);
+        liftStem.position.y = 0.35;
+        liftStem.renderOrder = 10;
+
+        const liftKnobMat = new THREE.MeshStandardMaterial({
+            color: 0xfbbf24,
+            emissive: 0xd97706,
+            emissiveIntensity: 0.35,
+            roughness: 0.25,
+            depthTest: false
+        });
+        // 大尺寸隱形觸控碰撞球確保平板手指極好點中
+        const liftHitSphere = new THREE.Mesh(
+            new THREE.SphereGeometry(0.58, 16, 16),
+            new THREE.MeshBasicMaterial({ visible: false })
+        );
+        liftHitSphere.position.y = 0.82;
+        liftHitSphere.userData.gizmoRole = 'lift';
+
+        const liftKnob = new THREE.Mesh(new THREE.SphereGeometry(0.28, 24, 24), liftKnobMat);
+        liftKnob.position.y = 0.82;
+        liftKnob.renderOrder = 11;
+
+        const coneUp = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.24, 16), new THREE.MeshBasicMaterial({ color: 0x1e293b, depthTest: false }));
+        coneUp.position.y = 1.22;
+        coneUp.renderOrder = 12;
+
+        const coneDown = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.24, 16), new THREE.MeshBasicMaterial({ color: 0x1e293b, depthTest: false }));
+        coneDown.rotation.x = Math.PI;
+        coneDown.position.y = 0.42;
+        coneDown.renderOrder = 12;
+
+        liftHandleGroup.add(liftStem, liftKnob, coneUp, coneDown, liftHitSphere);
+        liftHandleGroup.traverse(o => { o.userData.gizmoRole = 'lift'; });
+        touchGizmoGroup.add(liftHandleGroup);
+
+        // (B) 底部周圍 3D 水平旋轉觸控環 (單指按住圓環左右滑動即可自由旋轉積木)
+        const rotateRingGroup = new THREE.Group();
+        const rotTorusMat = new THREE.MeshBasicMaterial({
+            color: 0x2563eb,
+            transparent: true,
+            opacity: 0.82,
+            depthTest: false
+        });
+        const rotTorus = new THREE.Mesh(new THREE.TorusGeometry(1.45, 0.045, 12, 48), rotTorusMat);
+        rotTorus.rotation.x = Math.PI / 2;
+        rotTorus.renderOrder = 9;
+
+        // 旋轉環上的兩顆小握把球 + 隱形加粗觸控環
+        const rotKnob1 = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 16), new THREE.MeshBasicMaterial({ color: 0x3b82f6, depthTest: false }));
+        rotKnob1.position.set(1.45, 0, 0);
+        rotKnob1.renderOrder = 10;
+        const rotKnob2 = rotKnob1.clone();
+        rotKnob2.position.set(-1.45, 0, 0);
+
+        const rotHitTorus = new THREE.Mesh(
+            new THREE.TorusGeometry(1.45, 0.34, 10, 36),
+            new THREE.MeshBasicMaterial({ visible: false })
+        );
+        rotHitTorus.rotation.x = Math.PI / 2;
+
+        rotateRingGroup.add(rotTorus, rotKnob1, rotKnob2, rotHitTorus);
+        rotateRingGroup.traverse(o => { o.userData.gizmoRole = 'rotate'; });
+        touchGizmoGroup.add(rotateRingGroup);
+
+        // (C) 拖曳落點投影圈與磁吸對齊輔助線 (Landing Preview & Snap Guide)
+        const landingVisualGroup = new THREE.Group();
+        landingVisualGroup.visible = false;
+        scene.add(landingVisualGroup);
+
+        const landingRingGeo = new THREE.RingGeometry(0.25, 0.38, 36);
+        landingRingGeo.rotateX(-Math.PI / 2);
+        const landingRingMat = new THREE.MeshBasicMaterial({
+            color: 0x2563eb,
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.85,
+            depthTest: false
+        });
+        const landingRingMesh = new THREE.Mesh(landingRingGeo, landingRingMat);
+        landingRingMesh.renderOrder = 8;
+        landingVisualGroup.add(landingRingMesh);
+
+        const dropLineMat = new THREE.LineDashedMaterial({
+            color: 0x2563eb,
+            dashSize: 0.16,
+            gapSize: 0.1,
+            depthTest: false
+        });
+        const dropLine = new THREE.Line(
+            new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 1, 0)]),
+            dropLineMat
+        );
+        dropLine.renderOrder = 8;
+        landingVisualGroup.add(dropLine);
+
+        // ==========================================
+        // 5. 應用程式狀態與復原歷史 (Undo Stack)
+        // ==========================================
+        const entities = [];
+        const testBalls = []; // 投石測試彩球陣列
+        let selectedEntity = null;
+        let nextEntityId = 1;
+
+        let autoClimbEnabled = true;    // 預設開啟智慧自動攀爬堆疊
+        let snapEnabled = true;         // 預設開啟同軸與城牆磁吸
+        let buildStableMode = true;     // true = 🧱穩固建造模式（不易碰倒）, false = ⚡自由物理模擬
+        let globalXrayState = false;
+        let globalUnfoldState = false;
+
+        // 介面縮放等級 (85%, 100%, 115%, 130%)
+        const UI_SCALES = [0.85, 1.0, 1.15, 1.3];
+        let uiScaleIndex = 1;
+
+        // 復原歷史紀錄 (儲存場景快照，最多 20 步)
+        const undoStack = [];
+        function pushUndoSnapshot() {
+            const snap = entities.map(e => ({
+                shapeKey: e.shapeKey,
+                pos: e.root.position.toArray(),
+                quat: e.root.quaternion.toArray(),
+                radius: e.radius,
+                height: e.height,
+                depthRatio: e.depthRatio,
+                color: e.color,
+                distinctBase: e.distinctBase,
+                xray: e.xray,
+                unfoldProgress: e.unfoldProgress
+            }));
+            undoStack.push(snap);
+            if (undoStack.length > 20) undoStack.shift();
+            updateUndoButtonState();
+        }
+
+        function performUndo() {
+            if (undoStack.length === 0) {
+                showToast('目前沒有可復原的步驟');
+                return;
+            }
+            const snap = undoStack.pop();
+            selectEntity(null);
+            while (entities.length > 0) {
+                entities.pop().destroy();
+            }
+            snap.forEach(item => {
+                const ent = new GeometrySolid(item.shapeKey, new THREE.Vector3().fromArray(item.pos), true);
+                ent.radius = item.radius;
+                ent.height = item.height;
+                ent.depthRatio = item.depthRatio ?? 1.0;
+                ent.color = item.color;
+                ent.distinctBase = item.distinctBase;
+                ent.xray = item.xray;
+                ent.root.quaternion.fromArray(item.quat);
+                ent.rebuildGeometryAndPhysics(false);
+                if (item.unfoldProgress > 0) ent.setUnfoldProgress(item.unfoldProgress);
+                entities.push(ent);
+            });
+            if (entities.length > 0) selectEntity(entities[entities.length - 1]);
+            updateStatsUI();
+            updateUndoButtonState();
+            showToast('↩️ 已復原上一步操作');
+        }
+
+        function updateUndoButtonState() {
+            const btn = document.getElementById('btn-undo');
+            if (btn) btn.disabled = undoStack.length === 0;
+        }
+
+        // ==========================================
+        // 6. 幾何建構輔助函式
+        // ==========================================
+        function computeBaseColor(hexStr, distinct) {
+            const c = new THREE.Color(hexStr);
+            if (!distinct) return c;
+            const hsl = {};
+            c.getHSL(hsl);
+            const shiftedHue = (hsl.h + 0.12) % 1.0;
+            const newL = Math.min(0.84, Math.max(0.36, hsl.l + 0.15));
+            return new THREE.Color().setHSL(shiftedHue, Math.min(1, hsl.s * 1.05), newL);
+        }
+
+        function createPolygonGeometry(points2D) {
+            const shape = new THREE.Shape();
+            points2D.forEach((pt, idx) => {
+                if (idx === 0) shape.moveTo(pt.x, pt.y);
+                else shape.lineTo(pt.x, pt.y);
+            });
+            shape.closePath();
+            const geo = new THREE.ShapeGeometry(shape);
+            geo.rotateX(Math.PI / 2);
+            return geo;
+        }
+
+        function createFaceGeometry3D(verts) {
+            const geo = new THREE.BufferGeometry();
+            const positions = [];
+            if (verts.length === 3) {
+                positions.push(
+                    verts[0].x, verts[0].y, verts[0].z,
+                    verts[1].x, verts[1].y, verts[1].z,
+                    verts[2].x, verts[2].y, verts[2].z
+                );
+            } else if (verts.length === 4) {
+                positions.push(
+                    verts[0].x, verts[0].y, verts[0].z,
+                    verts[1].x, verts[1].y, verts[1].z,
+                    verts[2].x, verts[2].y, verts[2].z,
+                    verts[0].x, verts[0].y, verts[0].z,
+                    verts[2].x, verts[2].y, verts[2].z,
+                    verts[3].x, verts[3].y, verts[3].z
+                );
+            }
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+            geo.computeVertexNormals();
+            return geo;
+        }
+
+        function createEdgeLines(points3D, closed = true) {
+            const group = new THREE.Group();
+            const pts = [...points3D];
+            if (closed && pts.length > 0) pts.push(pts[0]);
+            const geo = new THREE.BufferGeometry().setFromPoints(pts);
+
+            const isChalk = currentTheme === 'chalkboard';
+            const solidMat = new THREE.LineBasicMaterial({
+                color: isChalk ? 0xf8fafc : 0x0f172a,
+                transparent: true,
+                opacity: 0.85
+            });
+            const solidLine = new THREE.Line(geo, solidMat);
+            solidLine.userData.isEdgeSolid = true;
+            group.add(solidLine);
+
+            const dashedMat = new THREE.LineDashedMaterial({
+                color: isChalk ? 0xfef08a : 0x1e293b,
+                dashSize: 0.12,
+                gapSize: 0.08,
+                depthTest: false,
+                transparent: true,
+                opacity: 0.72
+            });
+            const dashedLine = new THREE.Line(geo, dashedMat);
+            dashedLine.computeLineDistances();
+            dashedLine.visible = false;
+            dashedLine.renderOrder = 3;
+            dashedLine.userData.isEdgeDashed = true;
+            group.add(dashedLine);
+
+            return group;
+        }
+
+        // ==========================================
+        // 7. 核心類別：GeometrySolid (10 種柱錐體 + 精確展開圖 + 城牆長寬比例 + 穩固建造物理)
+        // ==========================================
+        class GeometrySolid {
+            constructor(shapeKey, spawnPos = new THREE.Vector3(0, 1.5, 0), skipInitialBuild = false) {
+                this.id = nextEntityId++;
+                this.shapeKey = shapeKey;
+                this.config = SHAPE_CONFIGS[shapeKey];
+
+                this.radius = this.config.defaultR;
+                this.height = this.config.defaultH;
+                // 前後厚度比例（讓四角柱能輕鬆變成長方形厚城牆！）
+                this.depthRatio = 1.0;
+
+                this.color = this.config.defaultColor;
+                this.distinctBase = true;
+                this.xray = globalXrayState;
+
+                this.unfoldProgress = 0;
+                this.targetUnfold = null;
+                // 儲存展開前的原始高度與旋轉，收合回 0% 時若未被移動可順暢銜接
+                this.savedPreUnfoldY = null;
+                this.savedPreUnfoldQuat = null;
+
+                this.root = new THREE.Group();
+                this.root.position.copy(spawnPos);
+                this.root.userData.entity = this;
+                scene.add(this.root);
+
+                this.modelHolder = new THREE.Group();
+                this.root.add(this.modelHolder);
+
+                this.hingeUpdaters = [];
+                this.sideMaterials = [];
+                this.baseMaterials = [];
+                this.dashedEdgeLines = [];
+                this.solidEdgeLines = [];
+                this.vertexMarkers = [];
+
+                this.body = null;
+                this.isDragged = false;
+
+                if (!skipInitialBuild) {
+                    this.rebuildGeometryAndPhysics(true);
+                }
+            }
+
+            // 圓柱與圓錐保持正圓底面，多角柱與多角錐可透過 depthRatio 調整前後厚度（特別適合蓋長方體城牆）
+            get effectiveDepthRatio() {
+                if (this.config.type === 'cylinder' || this.config.type === 'cone') return 1.0;
+                return this.depthRatio;
+            }
+
+            get centerOffsetY() {
+                const H = this.height;
+                if (this.config.type === 'pyramid' || this.config.type === 'cone') {
+                    return H * 0.25;
+                }
+                return H * 0.5;
+            }
+
+            createMaterials() {
+                const sideCol = new THREE.Color(this.color);
+                const baseCol = computeBaseColor(this.color, this.distinctBase);
+
+                const commonProps = this.xray ? {
+                    transparent: true,
+                    opacity: 0.28,
+                    depthWrite: false,
+                    roughness: 0.2,
+                    metalness: 0.05,
+                    side: THREE.DoubleSide,
+                    polygonOffset: true,
+                    polygonOffsetFactor: 1,
+                    polygonOffsetUnits: 1
+                } : {
+                    transparent: false,
+                    opacity: 1.0,
+                    depthWrite: true,
+                    roughness: 0.45,
+                    metalness: 0.06,
+                    side: THREE.DoubleSide,
+                    polygonOffset: true,
+                    polygonOffsetFactor: 1,
+                    polygonOffsetUnits: 1
+                };
+
+                const sideMat = new THREE.MeshStandardMaterial({ color: sideCol, ...commonProps });
+                const baseMat = new THREE.MeshStandardMaterial({ color: baseCol, ...commonProps });
+                this.sideMaterials = [sideMat];
+                this.baseMaterials = [baseMat];
+                return { sideMat, baseMat };
+            }
+
+            disposeModelChildren() {
+                this.modelHolder.traverse(obj => {
+                    if (obj.geometry) obj.geometry.dispose();
+                    if (obj.material) {
+                        if (Array.isArray(obj.material)) obj.material.forEach(m => m.dispose());
+                        else obj.material.dispose();
+                    }
+                });
+                while (this.modelHolder.children.length > 0) {
+                    this.modelHolder.remove(this.modelHolder.children[0]);
+                }
+                this.hingeUpdaters = [];
+                this.dashedEdgeLines = [];
+                this.solidEdgeLines = [];
+                this.vertexMarkers = [];
+            }
+
+            registerEdges(edgeGroup) {
+                edgeGroup.children.forEach(ch => {
+                    if (ch.userData.isEdgeSolid) this.solidEdgeLines.push(ch);
+                    if (ch.userData.isEdgeDashed) this.dashedEdgeLines.push(ch);
+                });
+                return edgeGroup;
+            }
+
+            addVertexDot(parent, pos) {
+                const isChalk = currentTheme === 'chalkboard';
+                const dotGeo = new THREE.SphereGeometry(0.06, 10, 10);
+                const dotMat = new THREE.MeshBasicMaterial({
+                    color: isChalk ? 0xfef08a : 0x0f172a,
+                    depthTest: false
+                });
+                const dot = new THREE.Mesh(dotGeo, dotMat);
+                dot.position.copy(pos);
+                dot.renderOrder = 4;
+                dot.visible = this.xray;
+                parent.add(dot);
+                this.vertexMarkers.push(dot);
+            }
+
+            refreshEdgeContrast(isChalkboard) {
+                this.solidEdgeLines.forEach(l => l.material.color.set(isChalkboard ? 0xf8fafc : 0x0f172a));
+                this.dashedEdgeLines.forEach(l => l.material.color.set(isChalkboard ? 0xfef08a : 0x1e293b));
+                this.vertexMarkers.forEach(d => d.material.color.set(isChalkboard ? 0xfef08a : 0x0f172a));
+            }
+
+            // 取得多邊形底面頂點（支援 depthRatio 長寬比例，且每個邊仍具備精確外法向量與平面展開鉸鏈！）
+            generatePolygonBasePoints(n, R, dRatio) {
+                const angleOffset = (n === 4) ? Math.PI / 4 : -Math.PI / 2;
+                const basePts3D = [];
+                const basePts2D = [];
+                for (let i = 0; i < n; i++) {
+                    const theta = angleOffset + (i * 2 * Math.PI) / n;
+                    const x = R * Math.cos(theta);
+                    const z = R * Math.sin(theta) * dRatio;
+                    basePts3D.push(new THREE.Vector3(x, 0, z));
+                    basePts2D.push(new THREE.Vector2(x, z));
+                }
+                return { basePts3D, basePts2D };
+            }
+
+            rebuildGeometryAndPhysics(isInitial = false) {
+                this.disposeModelChildren();
+
+                const R = this.radius;
+                const H = this.height;
+                const dRatio = this.effectiveDepthRatio;
+                const cy = this.centerOffsetY;
+
+                this.modelHolder.position.set(0, -cy, 0);
+
+                const { sideMat, baseMat } = this.createMaterials();
+                const type = this.config.type;
+                const n = this.config.n;
+
+                if (type === 'prism') {
+                    this.buildPrismHierarchy(n, R, H, dRatio, sideMat, baseMat);
+                } else if (type === 'pyramid') {
+                    this.buildPyramidHierarchy(n, R, H, dRatio, sideMat, baseMat);
+                } else if (type === 'cylinder') {
+                    this.buildCylinderHierarchy(n, R, H, sideMat, baseMat);
+                } else if (type === 'cone') {
+                    this.buildConeHierarchy(n, R, H, sideMat, baseMat);
+                }
+
+                this.applyUnfoldKinematics(this.unfoldProgress);
+                this.applyXrayVisuals();
+                this.rebuildPhysicsBody(isInitial);
+            }
+
+            // (A) n 角柱（支援正多角柱與長方體城牆完美展開）
+            buildPrismHierarchy(n, R, H, dRatio, sideMat, baseMat) {
+                const { basePts3D, basePts2D } = this.generatePolygonBasePoints(n, R, dRatio);
+
+                const bottomGeo = createPolygonGeometry(basePts2D);
+                const bottomMesh = new THREE.Mesh(bottomGeo, baseMat);
+                bottomMesh.castShadow = !this.xray;
+                bottomMesh.receiveShadow = true;
+                this.modelHolder.add(bottomMesh);
+                this.modelHolder.add(this.registerEdges(createEdgeLines(basePts3D, true)));
+                basePts3D.forEach(p => this.addVertexDot(this.modelHolder, p));
+
+                for (let i = 0; i < n; i++) {
+                    const p1 = basePts3D[i];
+                    const p2 = basePts3D[(i + 1) % n];
+                    const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+                    const edgeVec = new THREE.Vector3().subVectors(p2, p1);
+                    const sideLen = edgeVec.length();
+
+                    // 由邊向量 p1->p2 精確計算水平外法向量（即使長寬比例不同也 100% 垂直於該底邊！）
+                    // 由於頂點順序為 theta 遞增（在 XZ 平面順時針繞 +Y），p2 - p1 與 +Y 外積方向：
+                    let xAxis = edgeVec.clone().normalize();
+                    let zAxis = new THREE.Vector3().crossVectors(xAxis, new THREE.Vector3(0, 1, 0)).normalize();
+                    // 確保 zAxis 指向多邊形外部（與 mid 點積 > 0）
+                    if (zAxis.dot(mid) < 0) {
+                        zAxis.negate();
+                        xAxis.negate();
+                    }
+                    const yAxis = new THREE.Vector3(0, 1, 0);
+
+                    const rotMat = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+                    const baseQuat = new THREE.Quaternion().setFromRotationMatrix(rotMat);
+
+                    const sidePivot = new THREE.Group();
+                    sidePivot.position.copy(mid);
+                    sidePivot.quaternion.copy(baseQuat);
+                    this.modelHolder.add(sidePivot);
+
+                    const hw = sideLen / 2;
+                    const rectVerts = [
+                        new THREE.Vector3(-hw, 0, 0),
+                        new THREE.Vector3(hw, 0, 0),
+                        new THREE.Vector3(hw, H, 0),
+                        new THREE.Vector3(-hw, H, 0)
+                    ];
+                    const sideMesh = new THREE.Mesh(createFaceGeometry3D(rectVerts), sideMat);
+                    sideMesh.castShadow = !this.xray;
+                    sideMesh.receiveShadow = true;
+                    sidePivot.add(sideMesh);
+                    sidePivot.add(this.registerEdges(createEdgeLines(rectVerts, true)));
+                    this.addVertexDot(sidePivot, rectVerts[2]);
+                    this.addVertexDot(sidePivot, rectVerts[3]);
+
+                    this.hingeUpdaters.push((t) => {
+                        const foldAngle = t * (Math.PI / 2);
+                        const qFold = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), foldAngle);
+                        sidePivot.quaternion.copy(baseQuat).multiply(qFold);
+                    });
+
+                    if (i === 0) {
+                        const topPivot = new THREE.Group();
+                        topPivot.position.set(0, H, 0);
+                        sidePivot.add(topPivot);
+
+                        const invBasis = rotMat.clone().transpose();
+                        const topLocalPts2D = basePts3D.map(pt => {
+                            const rel = pt.clone().sub(mid).applyMatrix4(invBasis);
+                            return new THREE.Vector2(rel.x, -rel.z);
+                        });
+
+                        const topShape = new THREE.Shape();
+                        topLocalPts2D.forEach((pt, idx) => {
+                            if (idx === 0) topShape.moveTo(pt.x, pt.y);
+                            else topShape.lineTo(pt.x, pt.y);
+                        });
+                        topShape.closePath();
+                        const topMesh = new THREE.Mesh(new THREE.ShapeGeometry(topShape), baseMat);
+                        topMesh.castShadow = !this.xray;
+                        topMesh.receiveShadow = true;
+                        topPivot.add(topMesh);
+
+                        const topPts3D = topLocalPts2D.map(p => new THREE.Vector3(p.x, p.y, 0));
+                        topPivot.add(this.registerEdges(createEdgeLines(topPts3D, true)));
+
+                        this.hingeUpdaters.push((t) => {
+                            topPivot.rotation.x = -(1 - t) * (Math.PI / 2);
+                        });
+                    }
+                }
+            }
+
+            // (B) n 角錐（支援非等邊矩形底金字塔精確斜高鉸鏈展開）
+            buildPyramidHierarchy(n, R, H, dRatio, sideMat, baseMat) {
+                const { basePts3D, basePts2D } = this.generatePolygonBasePoints(n, R, dRatio);
+
+                const bottomGeo = createPolygonGeometry(basePts2D);
+                const bottomMesh = new THREE.Mesh(bottomGeo, baseMat);
+                bottomMesh.castShadow = !this.xray;
+                bottomMesh.receiveShadow = true;
+                this.modelHolder.add(bottomMesh);
+                this.modelHolder.add(this.registerEdges(createEdgeLines(basePts3D, true)));
+                basePts3D.forEach(p => this.addVertexDot(this.modelHolder, p));
+
+                const apex3D = new THREE.Vector3(0, H, 0);
+
+                for (let i = 0; i < n; i++) {
+                    const p1 = basePts3D[i];
+                    const p2 = basePts3D[(i + 1) % n];
+                    const mid = new THREE.Vector3().addVectors(p1, p2).multiplyScalar(0.5);
+                    const edgeVec = new THREE.Vector3().subVectors(p2, p1);
+                    const sideLen = edgeVec.length();
+
+                    let xAxis = edgeVec.clone().normalize();
+                    let zAxis = new THREE.Vector3().crossVectors(xAxis, new THREE.Vector3(0, 1, 0)).normalize();
+                    if (zAxis.dot(mid) < 0) {
+                        zAxis.negate();
+                        xAxis.negate();
+                    }
+                    const yAxis = new THREE.Vector3(0, 1, 0);
+
+                    // 計算原點到該底邊直線的垂直邊心距 perpDist，以及頂點沿邊方向的偏移 projX
+                    const perpDist = Math.abs(mid.dot(zAxis));
+                    const projX = -mid.dot(xAxis);
+                    const slantHeight = Math.sqrt(H * H + perpDist * perpDist);
+
+                    const rotMat = new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis);
+                    const baseQuat = new THREE.Quaternion().setFromRotationMatrix(rotMat);
+
+                    const sidePivot = new THREE.Group();
+                    sidePivot.position.copy(mid);
+                    sidePivot.quaternion.copy(baseQuat);
+                    this.modelHolder.add(sidePivot);
+
+                    // p1, p2 在局部 X 軸的位置
+                    const x1 = p1.clone().sub(mid).dot(xAxis);
+                    const x2 = p2.clone().sub(mid).dot(xAxis);
+                    const triVerts = [
+                        new THREE.Vector3(x1, 0, 0),
+                        new THREE.Vector3(x2, 0, 0),
+                        new THREE.Vector3(projX, slantHeight, 0)
+                    ];
+                    const triMesh = new THREE.Mesh(createFaceGeometry3D(triVerts), sideMat);
+                    triMesh.castShadow = !this.xray;
+                    triMesh.receiveShadow = true;
+                    sidePivot.add(triMesh);
+                    sidePivot.add(this.registerEdges(createEdgeLines(triVerts, true)));
+                    if (i === 0) this.addVertexDot(sidePivot, triVerts[2]);
+
+                    const closedAngle = -Math.atan2(perpDist, H);
+                    const openAngle = Math.PI / 2;
+
+                    this.hingeUpdaters.push((t) => {
+                        const curAngle = THREE.MathUtils.lerp(closedAngle, openAngle, t);
+                        const qFold = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), curAngle);
+                        sidePivot.quaternion.copy(baseQuat).multiply(qFold);
+                    });
+                }
+            }
+
+            // (C) 圓柱精確展開圖 (側面攤開為 2πR × H 長方形 + 上下相切雙圓底面)
+            buildCylinderHierarchy(segCount, R, H, sideMat, baseMat) {
+                const N = segCount;
+                const dTheta = (2 * Math.PI) / N;
+                const segWidth = 2 * R * Math.sin(dTheta / 2);
+
+                const circleGeo = new THREE.CircleGeometry(R, 48);
+                circleGeo.rotateX(-Math.PI / 2);
+                const bottomDisk = new THREE.Mesh(circleGeo, baseMat);
+                bottomDisk.castShadow = !this.xray;
+                bottomDisk.receiveShadow = true;
+                this.modelHolder.add(bottomDisk);
+
+                const ringPts = [];
+                for (let i = 0; i < 48; i++) {
+                    const a = (i / 48) * Math.PI * 2;
+                    ringPts.push(new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R));
+                }
+                this.modelHolder.add(this.registerEdges(createEdgeLines(ringPts, true)));
+
+                const apothem = R * Math.cos(dTheta / 2);
+                const centerRootPivot = new THREE.Group();
+                centerRootPivot.position.set(0, 0, -apothem);
+                this.modelHolder.add(centerRootPivot);
+
+                const makeStripMesh = (offsetX) => {
+                    const verts = [
+                        new THREE.Vector3(offsetX, 0, 0),
+                        new THREE.Vector3(offsetX + segWidth, 0, 0),
+                        new THREE.Vector3(offsetX + segWidth, H, 0),
+                        new THREE.Vector3(offsetX, H, 0)
+                    ];
+                    const mesh = new THREE.Mesh(createFaceGeometry3D(verts), sideMat);
+                    mesh.castShadow = !this.xray;
+                    mesh.receiveShadow = true;
+                    return mesh;
+                };
+
+                centerRootPivot.add(makeStripMesh(-segWidth / 2));
+                this.hingeUpdaters.push((t) => {
+                    centerRootPivot.rotation.x = -t * (Math.PI / 2);
+                });
+
+                const topDiskPivot = new THREE.Group();
+                topDiskPivot.position.set(0, H, 0);
+                centerRootPivot.add(topDiskPivot);
+
+                const topCircleGeo = new THREE.CircleGeometry(R, 48);
+                topCircleGeo.translate(0, apothem, 0);
+                const topDiskMesh = new THREE.Mesh(topCircleGeo, baseMat);
+                topDiskMesh.castShadow = !this.xray;
+                topDiskMesh.receiveShadow = true;
+                topDiskPivot.add(topDiskMesh);
+
+                const topRingPts = [];
+                for (let i = 0; i < 48; i++) {
+                    const a = (i / 48) * Math.PI * 2;
+                    topRingPts.push(new THREE.Vector3(Math.cos(a) * R, apothem + Math.sin(a) * R, 0));
+                }
+                topDiskPivot.add(this.registerEdges(createEdgeLines(topRingPts, true)));
+
+                this.hingeUpdaters.push((t) => {
+                    topDiskPivot.rotation.x = (1 - t) * (Math.PI / 2);
+                });
+
+                const rightCount = Math.floor((N - 1) / 2);
+                const leftCount = N - 1 - rightCount;
+
+                let parentRight = centerRootPivot;
+                for (let k = 0; k < rightCount; k++) {
+                    const hinge = new THREE.Group();
+                    hinge.position.set(k === 0 ? segWidth / 2 : segWidth, 0, 0);
+                    parentRight.add(hinge);
+                    hinge.add(makeStripMesh(0));
+                    if (k === rightCount - 1) {
+                        hinge.add(this.registerEdges(createEdgeLines([new THREE.Vector3(segWidth, 0, 0), new THREE.Vector3(segWidth, H, 0)], false)));
+                    }
+                    hinge.add(this.registerEdges(createEdgeLines([new THREE.Vector3(0, 0, 0), new THREE.Vector3(segWidth, 0, 0)], false)));
+                    hinge.add(this.registerEdges(createEdgeLines([new THREE.Vector3(0, H, 0), new THREE.Vector3(segWidth, H, 0)], false)));
+                    this.hingeUpdaters.push((t) => { hinge.rotation.y = -(1 - t) * dTheta; });
+                    parentRight = hinge;
+                }
+
+                let parentLeft = centerRootPivot;
+                for (let k = 0; k < leftCount; k++) {
+                    const hinge = new THREE.Group();
+                    hinge.position.set(k === 0 ? -segWidth / 2 : -segWidth, 0, 0);
+                    parentLeft.add(hinge);
+                    hinge.add(makeStripMesh(-segWidth));
+                    if (k === leftCount - 1) {
+                        hinge.add(this.registerEdges(createEdgeLines([new THREE.Vector3(-segWidth, 0, 0), new THREE.Vector3(-segWidth, H, 0)], false)));
+                    }
+                    hinge.add(this.registerEdges(createEdgeLines([new THREE.Vector3(0, 0, 0), new THREE.Vector3(-segWidth, 0, 0)], false)));
+                    hinge.add(this.registerEdges(createEdgeLines([new THREE.Vector3(0, H, 0), new THREE.Vector3(-segWidth, H, 0)], false)));
+                    this.hingeUpdaters.push((t) => { hinge.rotation.y = (1 - t) * dTheta; });
+                    parentLeft = hinge;
+                }
+            }
+
+            // (D) 圓錐精確展開圖 (側面攤開為半徑斜高 L、弧長 2πR 扇形 + 相切底圓)
+            buildConeHierarchy(segCount, R, H, sideMat, baseMat) {
+                const N = segCount;
+                const dTheta = (2 * Math.PI) / N;
+                const apothem = R * Math.cos(dTheta / 2);
+                const segWidth = 2 * R * Math.sin(dTheta / 2);
+                const L = Math.sqrt(H * H + apothem * apothem);
+
+                const circleGeo = new THREE.CircleGeometry(R, 48);
+                circleGeo.rotateX(-Math.PI / 2);
+                const bottomDisk = new THREE.Mesh(circleGeo, baseMat);
+                bottomDisk.castShadow = !this.xray;
+                bottomDisk.receiveShadow = true;
+                this.modelHolder.add(bottomDisk);
+
+                const ringPts = [];
+                for (let i = 0; i < 48; i++) {
+                    const a = (i / 48) * Math.PI * 2;
+                    ringPts.push(new THREE.Vector3(Math.cos(a) * R, 0, Math.sin(a) * R));
+                }
+                this.modelHolder.add(this.registerEdges(createEdgeLines(ringPts, true)));
+
+                const halfBase = segWidth / 2;
+                const dAlpha = 2 * Math.asin(Math.min(1, halfBase / L));
+
+                const centerBasePivot = new THREE.Group();
+                centerBasePivot.position.set(0, 0, -apothem);
+                this.modelHolder.add(centerBasePivot);
+
+                const centerVerts = [
+                    new THREE.Vector3(-halfBase, 0, 0),
+                    new THREE.Vector3(halfBase, 0, 0),
+                    new THREE.Vector3(0, L, 0)
+                ];
+                const centerMesh = new THREE.Mesh(createFaceGeometry3D(centerVerts), sideMat);
+                centerMesh.castShadow = !this.xray;
+                centerMesh.receiveShadow = true;
+                centerBasePivot.add(centerMesh);
+                this.addVertexDot(centerBasePivot, new THREE.Vector3(0, L, 0));
+
+                const closedPitch = Math.atan2(apothem, H);
+                const openPitch = -Math.PI / 2;
+                this.hingeUpdaters.push((t) => {
+                    centerBasePivot.rotation.x = THREE.MathUtils.lerp(closedPitch, openPitch, t);
+                });
+
+                const A = new THREE.Vector3(0, H, 0);
+                const P0 = new THREE.Vector3(-halfBase, 0, -apothem);
+                const P1 = new THREE.Vector3(halfBase, 0, -apothem);
+                const P2 = P1.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), -dTheta);
+
+                const n0 = new THREE.Vector3().crossVectors(new THREE.Vector3().subVectors(P0, A), new THREE.Vector3().subVectors(P1, A)).normalize();
+                const n1 = new THREE.Vector3().crossVectors(new THREE.Vector3().subVectors(P1, A), new THREE.Vector3().subVectors(P2, A)).normalize();
+                const closedDihedral = Math.acos(THREE.MathUtils.clamp(n0.dot(n1), -1, 1));
+
+                const apexGroup = new THREE.Group();
+                apexGroup.position.set(0, L, 0);
+                centerBasePivot.add(apexGroup);
+
+                const rightCount = Math.floor((N - 1) / 2);
+                const leftCount = N - 1 - rightCount;
+
+                let parentR = new THREE.Group();
+                parentR.rotation.z = dAlpha / 2;
+                apexGroup.add(parentR);
+                for (let k = 0; k < rightCount; k++) {
+                    const foldHinge = new THREE.Group();
+                    parentR.add(foldHinge);
+                    const vApex = new THREE.Vector3(0, 0, 0);
+                    const vEdge1 = new THREE.Vector3(0, -L, 0);
+                    const vEdge2 = new THREE.Vector3(L * Math.sin(dAlpha), -L * Math.cos(dAlpha), 0);
+                    const fanMesh = new THREE.Mesh(createFaceGeometry3D([vApex, vEdge1, vEdge2]), sideMat);
+                    fanMesh.castShadow = !this.xray;
+                    fanMesh.receiveShadow = true;
+                    foldHinge.add(fanMesh);
+                    foldHinge.add(this.registerEdges(createEdgeLines([vEdge1, vEdge2], false)));
+                    if (k === rightCount - 1) foldHinge.add(this.registerEdges(createEdgeLines([vApex, vEdge2], false)));
+                    this.hingeUpdaters.push((t) => { foldHinge.rotation.y = -(1 - t) * closedDihedral; });
+                    const nextAdv = new THREE.Group();
+                    nextAdv.rotation.z = dAlpha;
+                    foldHinge.add(nextAdv);
+                    parentR = nextAdv;
+                }
+
+                let parentL = new THREE.Group();
+                parentL.rotation.z = -dAlpha / 2;
+                apexGroup.add(parentL);
+                for (let k = 0; k < leftCount; k++) {
+                    const foldHinge = new THREE.Group();
+                    parentL.add(foldHinge);
+                    const vApex = new THREE.Vector3(0, 0, 0);
+                    const vEdge1 = new THREE.Vector3(-L * Math.sin(dAlpha), -L * Math.cos(dAlpha), 0);
+                    const vEdge2 = new THREE.Vector3(0, -L, 0);
+                    const fanMesh = new THREE.Mesh(createFaceGeometry3D([vApex, vEdge1, vEdge2]), sideMat);
+                    fanMesh.castShadow = !this.xray;
+                    fanMesh.receiveShadow = true;
+                    foldHinge.add(fanMesh);
+                    foldHinge.add(this.registerEdges(createEdgeLines([vEdge1, vEdge2], false)));
+                    if (k === leftCount - 1) foldHinge.add(this.registerEdges(createEdgeLines([vApex, vEdge1], false)));
+                    this.hingeUpdaters.push((t) => { foldHinge.rotation.y = (1 - t) * closedDihedral; });
+                    const nextAdv = new THREE.Group();
+                    nextAdv.rotation.z = -dAlpha;
+                    foldHinge.add(nextAdv);
+                    parentL = nextAdv;
+                }
+            }
+
+            // Cannon-es 碰撞體建立
+            createCannonShape() {
+                const R = this.radius;
+                const H = this.height;
+                const dRatio = this.effectiveDepthRatio;
+                const cy = this.centerOffsetY;
+                const type = this.config.type;
+
+                if (type === 'cylinder') {
+                    return new CANNON.Cylinder(R, R, H, 20);
+                }
+
+                const n = (type === 'cone') ? 16 : this.config.n;
+                const angleOffset = (n === 4) ? Math.PI / 4 : -Math.PI / 2;
+                const verts = [];
+                const faces = [];
+
+                if (type === 'prism') {
+                    for (let i = 0; i < n; i++) {
+                        const th = angleOffset + (i * 2 * Math.PI) / n;
+                        verts.push(new CANNON.Vec3(R * Math.cos(th), -cy, R * Math.sin(th) * dRatio));
+                    }
+                    for (let i = 0; i < n; i++) {
+                        const th = angleOffset + (i * 2 * Math.PI) / n;
+                        verts.push(new CANNON.Vec3(R * Math.cos(th), H - cy, R * Math.sin(th) * dRatio));
+                    }
+                    const bottomFace = [];
+                    for (let i = 0; i < n; i++) bottomFace.push(i);
+                    faces.push(bottomFace);
+
+                    const topFace = [];
+                    for (let i = n - 1; i >= 0; i--) topFace.push(n + i);
+                    faces.push(topFace);
+
+                    for (let i = 0; i < n; i++) {
+                        const next = (i + 1) % n;
+                        faces.push([next, i, n + i, n + next]);
+                    }
+                } else {
+                    for (let i = 0; i < n; i++) {
+                        const th = angleOffset + (i * 2 * Math.PI) / n;
+                        verts.push(new CANNON.Vec3(R * Math.cos(th), -cy, R * Math.sin(th) * dRatio));
+                    }
+                    verts.push(new CANNON.Vec3(0, H - cy, 0));
+
+                    const bottomFace = [];
+                    for (let i = 0; i < n; i++) bottomFace.push(i);
+                    faces.push(bottomFace);
+
+                    for (let i = 0; i < n; i++) {
+                        const next = (i + 1) % n;
+                        faces.push([next, i, n]);
+                    }
+                }
+
+                return new CANNON.ConvexPolyhedron({ vertices: verts, faces });
+            }
+
+            rebuildPhysicsBody(isInitial = false) {
+                const pos = this.root.position.clone();
+                const quat = this.root.quaternion.clone();
+
+                if (this.body) world.removeBody(this.body);
+
+                const shape = this.createCannonShape();
+                const isUnfolded = this.unfoldProgress > 0.005;
+
+                // 在「🧱 穩固建造模式」下提高阻尼與快速休眠門檻，讓學生疊高塔時穩如泰山不會輕易歪倒！
+                this.body = new CANNON.Body({
+                    mass: isUnfolded ? 0 : 2.5,
+                    type: (isUnfolded || this.isDragged) ? CANNON.Body.KINEMATIC : CANNON.Body.DYNAMIC,
+                    shape: shape,
+                    material: defaultPhysMat,
+                    linearDamping: buildStableMode ? 0.65 : 0.15,
+                    angularDamping: buildStableMode ? 0.92 : 0.35,
+                    allowSleep: true,
+                    sleepSpeedLimit: buildStableMode ? 0.45 : 0.12,
+                    sleepTimeLimit: buildStableMode ? 0.25 : 0.6
+                });
+
+                if (!isInitial && pos.y < this.centerOffsetY) {
+                    pos.y = this.centerOffsetY;
+                    this.root.position.y = pos.y;
+                }
+
+                this.body.position.set(pos.x, pos.y, pos.z);
+                this.body.quaternion.set(quat.x, quat.y, quat.z, quat.w);
+                world.addBody(this.body);
+            }
+
+            applyPhysicsStabilityProfile() {
+                if (!this.body) return;
+                this.body.linearDamping = buildStableMode ? 0.65 : 0.15;
+                this.body.angularDamping = buildStableMode ? 0.92 : 0.35;
+                this.body.sleepSpeedLimit = buildStableMode ? 0.45 : 0.12;
+                this.body.sleepTimeLimit = buildStableMode ? 0.25 : 0.6;
+                if (!buildStableMode && this.unfoldProgress <= 0.005) {
+                    this.body.wakeUp();
+                }
+            }
+
+            setUnfoldProgress(val) {
+                const prevUnfolded = this.unfoldProgress > 0.005;
+                this.unfoldProgress = THREE.MathUtils.clamp(val, 0, 1);
+                const nowUnfolded = this.unfoldProgress > 0.005;
+
+                // 記錄展開前的高塔位置，方便在半空中也能穩定展示展開圖或平貼地面
+                if (!prevUnfolded && nowUnfolded) {
+                    this.savedPreUnfoldY = this.root.position.y;
+                    this.savedPreUnfoldQuat = this.root.quaternion.clone();
+                }
+
+                this.applyUnfoldKinematics(this.unfoldProgress);
+
+                if (nowUnfolded) {
+                    this.root.quaternion.identity();
+                    // 若原本在地面附近則貼地展開；若原本疊在高塔頂端，保持在原高度水平展開展示不穿入下方塔身！
+                    const targetDisplayY = Math.max(this.centerOffsetY + 0.015, this.savedPreUnfoldY ?? (this.centerOffsetY + 0.015));
+                    this.root.position.y = targetDisplayY;
+
+                    if (this.body) {
+                        this.body.type = CANNON.Body.KINEMATIC;
+                        this.body.mass = 0;
+                        this.body.updateMassProperties();
+                        this.body.velocity.setZero();
+                        this.body.angularVelocity.setZero();
+                        this.body.position.set(this.root.position.x, this.root.position.y, this.root.position.z);
+                        this.body.quaternion.set(0, 0, 0, 1);
+                    }
+                } else if (prevUnfolded && !nowUnfolded) {
+                    if (this.savedPreUnfoldQuat) {
+                        this.root.quaternion.copy(this.savedPreUnfoldQuat);
+                    }
+                    if (this.body) {
+                        this.body.mass = 2.5;
+                        this.body.type = this.isDragged ? CANNON.Body.KINEMATIC : CANNON.Body.DYNAMIC;
+                        this.body.updateMassProperties();
+                        this.syncRootToBody();
+                        if (!buildStableMode) this.body.wakeUp();
+                        else this.body.sleep();
+                    }
+                }
+            }
+
+            applyUnfoldKinematics(t) {
+                for (let i = 0; i < this.hingeUpdaters.length; i++) {
+                    this.hingeUpdaters[i](t);
+                }
+            }
+
+            setXray(enabled) {
+                this.xray = enabled;
+                this.applyXrayVisuals();
+            }
+
+            applyXrayVisuals() {
+                const mats = [...this.sideMaterials, ...this.baseMaterials];
+                mats.forEach(mat => {
+                    mat.transparent = this.xray;
+                    mat.opacity = this.xray ? 0.28 : 1.0;
+                    mat.depthWrite = !this.xray;
+                    mat.needsUpdate = true;
+                });
+
+                this.modelHolder.traverse(obj => {
+                    if (obj.isMesh && !this.vertexMarkers.includes(obj)) {
+                        obj.castShadow = !this.xray;
+                    }
+                });
+
+                this.dashedEdgeLines.forEach(line => { line.visible = this.xray; });
+                this.vertexMarkers.forEach(dot => { dot.visible = this.xray; });
+            }
+
+            updateColors(hexStr, distinct) {
+                this.color = hexStr;
+                this.distinctBase = distinct;
+                const sideCol = new THREE.Color(hexStr);
+                const baseCol = computeBaseColor(hexStr, distinct);
+                this.sideMaterials.forEach(m => m.color.copy(sideCol));
+                this.baseMaterials.forEach(m => m.color.copy(baseCol));
+            }
+
+            syncRootToBody() {
+                if (!this.body) return;
+                this.body.position.set(this.root.position.x, this.root.position.y, this.root.position.z);
+                this.body.quaternion.set(this.root.quaternion.x, this.root.quaternion.y, this.root.quaternion.z, this.root.quaternion.w);
+                this.body.velocity.setZero();
+                this.body.angularVelocity.setZero();
+            }
+
+            syncBodyToRoot() {
+                if (!this.body || this.isDragged || this.unfoldProgress > 0.005) return;
+                this.root.position.set(this.body.position.x, this.body.position.y, this.body.position.z);
+                this.root.quaternion.set(this.body.quaternion.x, this.body.quaternion.y, this.body.quaternion.z, this.body.quaternion.w);
+            }
+
+            setDraggingState(dragging) {
+                this.isDragged = dragging;
+                if (!this.body) return;
+                if (dragging || this.unfoldProgress > 0.005) {
+                    this.body.type = CANNON.Body.KINEMATIC;
+                    this.body.velocity.setZero();
+                    this.body.angularVelocity.setZero();
+                } else {
+                    this.body.mass = 2.5;
+                    this.body.type = CANNON.Body.DYNAMIC;
+                    this.body.updateMassProperties();
+                    this.body.velocity.setZero();
+                    this.body.angularVelocity.setZero();
+                    // 穩固建造模式下：若底部已經平貼在地面或其他積木頂面，放手後直接穩定落定，不產生彈跳震盪！
+                    this.body.wakeUp();
+                }
+            }
+
+            destroy() {
+                this.disposeModelChildren();
+                scene.remove(this.root);
+                if (this.body) world.removeBody(this.body);
+            }
+        }
+
+        // ==========================================
+        // 8. 智慧自動攀爬堆疊 (Auto-Climb Stacking) & 同軸/城牆磁吸系統
+        // ==========================================
+        const downRaycaster = new THREE.Raycaster();
+
+        function getEntityLocalBoundsOffsets(entity) {
+            entity.root.updateMatrixWorld(true);
+            const box = new THREE.Box3().setFromObject(entity.modelHolder);
+            return {
+                box,
+                bottomOffset: entity.root.position.y - box.min.y,
+                topOffset: box.max.y - entity.root.position.y,
+                halfX: (box.max.x - box.min.x) / 2,
+                halfZ: (box.max.z - box.min.z) / 2
+            };
+        }
+
+        // 計算在指定 (x, z) 處，下方所有其他積木的最高支撐點高度 supportY 與對應支撐積木
+        function detectSupportSurfaceBelow(activeEntity, targetX, targetZ) {
+            const otherMeshes = [];
+            for (const ent of entities) {
+                if (ent === activeEntity || ent.unfoldProgress > 0.05) continue;
+                otherMeshes.push(ent.modelHolder);
+            }
+
+            let highestY = 0;
+            let supportEntity = null;
+
+            // 發射中心與四個微偏移探測點射線，確保積木邊緣移上柱體時也能平順攀爬
+            const probeRadius = Math.min(0.32, activeEntity.radius * 0.35);
+            const offsets = [
+                [0, 0],
+                [probeRadius, 0], [-probeRadius, 0],
+                [0, probeRadius], [0, -probeRadius]
+            ];
+
+            for (const [ox, oz] of offsets) {
+                downRaycaster.set(new THREE.Vector3(targetX + ox, 30, targetZ + oz), new THREE.Vector3(0, -1, 0));
+                const hits = downRaycaster.intersectObjects(otherMeshes, true);
+                if (hits.length > 0) {
+                    const hitY = hits[0].point.y;
+                    if (hitY > highestY) {
+                        highestY = hitY;
+                        let p = hits[0].object;
+                        while (p && !(p.userData && p.userData.entity)) p = p.parent;
+                        if (p) supportEntity = p.userData.entity;
+                    }
+                }
+            }
+
+            return { supportY: highestY, supportEntity };
+        }
+
+        // 平面拖曳時的自動攀爬 + 同軸置中磁吸 + 側面貼齊城牆磁吸
+        function computeSmartPlacement(activeEntity, rawX, rawZ, manualY = null) {
+            let finalX = THREE.MathUtils.clamp(rawX, -17, 17);
+            let finalZ = THREE.MathUtils.clamp(rawZ, -17, 17);
+
+            const selfMetrics = getEntityLocalBoundsOffsets(activeEntity);
+            let snappedFlag = false;
+
+            // 1. 若開啟磁吸：檢查是否靠近某個積木的「正上方同軸中心（蓋塔頂神器！）」或「地面同層城牆側面」
+            if (snapEnabled && activeEntity.unfoldProgress <= 0.05) {
+                let bestCenterDist = 0.78; // 同軸中心吸附半徑
+                let centerTarget = null;
+
+                for (const other of entities) {
+                    if (other === activeEntity || other.unfoldProgress > 0.05) continue;
+                    const d = Math.hypot(finalX - other.root.position.x, finalZ - other.root.position.z);
+                    if (d < bestCenterDist) {
+                        bestCenterDist = d;
+                        centerTarget = other;
+                    }
+                }
+
+                if (centerTarget) {
+                    // 同軸置中吸附！
+                    finalX = centerTarget.root.position.x;
+                    finalZ = centerTarget.root.position.z;
+                    snappedFlag = true;
+                } else {
+                    // 檢查地面或同層側面城牆對齊吸附
+                    let bestSideScore = 0.48;
+                    let sidePos = null;
+
+                    for (const other of entities) {
+                        if (other === activeEntity || other.unfoldProgress > 0.05) continue;
+                        const om = getEntityLocalBoundsOffsets(other);
+                        const ox = other.root.position.x;
+                        const oz = other.root.position.z;
+                        const dx = finalX - ox;
+                        const dz = finalZ - oz;
+
+                        const idealX = om.halfX + selfMetrics.halfX;
+                        const idealZ = om.halfZ + selfMetrics.halfZ;
+
+                        if (Math.abs(Math.abs(dx) - idealX) < 0.45 && Math.abs(dz) < 0.65) {
+                            const score = Math.abs(Math.abs(dx) - idealX) + Math.abs(dz) * 0.5;
+                            if (score < bestSideScore) {
+                                bestSideScore = score;
+                                sidePos = { x: ox + Math.sign(dx || 1) * idealX, z: oz };
+                            }
+                        }
+                        if (Math.abs(Math.abs(dz) - idealZ) < 0.45 && Math.abs(dx) < 0.65) {
+                            const score = Math.abs(Math.abs(dz) - idealZ) + Math.abs(dx) * 0.5;
+                            if (score < bestSideScore) {
+                                bestSideScore = score;
+                                sidePos = { x: ox, z: oz + Math.sign(dz || 1) * idealZ };
+                            }
+                        }
+                    }
+
+                    if (sidePos) {
+                        finalX = sidePos.x;
+                        finalZ = sidePos.z;
+                        snappedFlag = true;
+                    }
+                }
+            }
+
+            // 2. 計算支撐表面高度
+            const { supportY, supportEntity } = detectSupportSurfaceBelow(activeEntity, finalX, finalZ);
+
+            // 若同軸置中在某個柱體上方，直接使用該支撐物的頂面 max.y，讓圓錐也能穩穩貼在柱頂面
+            let surfaceY = supportY;
+            if (supportEntity && snappedFlag && Math.hypot(finalX - supportEntity.root.position.x, finalZ - supportEntity.root.position.z) < 0.05) {
+                const sm = getEntityLocalBoundsOffsets(supportEntity);
+                surfaceY = sm.box.max.y;
+            }
+
+            let finalY;
+            if (manualY !== null) {
+                // 使用者正在拉動「頭頂 3D 垂直升降球」手動指定高度（僅防止穿入地面）
+                finalY = Math.max(selfMetrics.bottomOffset, manualY);
+            } else if (autoClimbEnabled) {
+                // 智慧自動攀爬：自動貼合在下方地面或最高積木頂面上！
+                finalY = surfaceY + selfMetrics.bottomOffset + 0.005;
+            } else {
+                // 關閉自動攀爬時維持當前高度，但不可低於地面
+                finalY = Math.max(selfMetrics.bottomOffset, activeEntity.root.position.y);
+            }
+
+            activeEntity.root.position.set(finalX, finalY, finalZ);
+            activeEntity.syncRootToBody();
+
+            // 更新下方的「落點投影圈 (Landing Preview Ring)」與垂直對齊虛線
+            updateLandingPreview(finalX, finalZ, surfaceY, finalY, selfMetrics.halfX, snappedFlag);
+        }
+
+        function updateLandingPreview(x, z, surfaceY, currentCenterY, radiusHint, isSnapped) {
+            landingVisualGroup.visible = true;
+            const ringScale = Math.max(0.7, radiusHint * 2.2);
+            landingRingMesh.position.set(x, surfaceY + 0.02, z);
+            landingRingMesh.scale.set(ringScale, ringScale, 1);
+            landingRingMat.color.set(isSnapped ? 0x10b981 : 0x2563eb); // 磁吸對齊成功時變翠綠色光圈！
+
+            dropLine.geometry.setFromPoints([
+                new THREE.Vector3(x, surfaceY + 0.02, z),
+                new THREE.Vector3(x, currentCenterY, z)
+            ]);
+            dropLine.computeLineDistances();
+            dropLineMat.color.set(isSnapped ? 0x10b981 : 0x2563eb);
+        }
+
+        // 更新選取物件的 3D 懸浮觸控手把位置與大小
+        function updateTouchGizmoTransform() {
+            if (!selectedEntity || selectedEntity.unfoldProgress > 0.05) {
+                touchGizmoGroup.visible = false;
+                return;
+            }
+            touchGizmoGroup.visible = true;
+
+            const m = getEntityLocalBoundsOffsets(selectedEntity);
+            const pos = selectedEntity.root.position;
+
+            touchGizmoGroup.position.set(pos.x, 0, pos.z);
+
+            // 頭頂升降拉桿固定在物件最高點上方
+            liftHandleGroup.position.set(0, m.box.max.y + 0.08, 0);
+
+            // 底部旋轉環貼在物件底面高度並根據積木半徑自動調整環大小
+            const ringScale = Math.max(0.75, Math.max(m.halfX, m.halfZ) / 1.05);
+            rotateRingGroup.position.set(0, m.box.min.y + 0.04, 0);
+            rotateRingGroup.scale.set(ringScale, 1, ringScale);
+        }
+
+        // ==========================================
+        // 9. 100% 純手指/滑鼠雙棲 Pointer Events 互動控制
+        // ==========================================
+        const raycaster = new THREE.Raycaster();
+        const pointerNDC = new THREE.Vector2();
+        const dragPlane = new THREE.Plane();
+        const dragIntersect = new THREE.Vector3();
+        const dragOffset = new THREE.Vector3();
+
+        // dragAction: null | 'move-xz' | 'gizmo-lift' | 'gizmo-rotate'
+        let dragAction = null;
+        let activeDragEntity = null;
+        let pointerDownScreen = new THREE.Vector2();
+        let activePointerId = null;
+        let initialRotateAngle = 0;
+        let initialEntityQuat = new THREE.Quaternion();
+        let dragChangedSomething = false;
+
+        function updatePointerNDC(e) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            pointerNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+            pointerNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        }
+
+        renderer.domElement.addEventListener('pointerdown', (e) => {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            // 若已經有一指正在拖曳積木，忽略第二指避免跳動
+            if (dragAction !== null) return;
+
+            pointerDownScreen.set(e.clientX, e.clientY);
+            updatePointerNDC(e);
+            raycaster.setFromCamera(pointerNDC, camera);
+
+            // 1. 優先檢測是否點中選取物件的「3D 懸浮觸控手把（頭頂升降球 或 底部旋轉環）」
+            if (selectedEntity && touchGizmoGroup.visible) {
+                const gizmoHits = raycaster.intersectObjects([liftHandleGroup, rotateRingGroup], true);
+                if (gizmoHits.length > 0) {
+                    const role = gizmoHits[0].object.userData.gizmoRole;
+                    pushUndoSnapshot();
+                    activePointerId = e.pointerId;
+                    activeDragEntity = selectedEntity;
+                    activeDragEntity.setDraggingState(true);
+                    orbitControls.enabled = false;
+                    dragChangedSomething = false;
+
+                    if (role === 'lift') {
+                        dragAction = 'gizmo-lift';
+                        const camDir = new THREE.Vector3();
+                        camera.getWorldDirection(camDir);
+                        camDir.y = 0;
+                        if (camDir.lengthSq() < 0.001) camDir.set(0, 0, 1);
+                        camDir.normalize();
+                        dragPlane.setFromNormalAndCoplanarPoint(camDir, activeDragEntity.root.position);
+                        if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+                            dragOffset.subVectors(activeDragEntity.root.position, dragIntersect);
+                        }
+                    } else if (role === 'rotate') {
+                        dragAction = 'gizmo-rotate';
+                        dragPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), rotateRingGroup.getWorldPosition(new THREE.Vector3()));
+                        if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+                            initialRotateAngle = Math.atan2(
+                                dragIntersect.z - activeDragEntity.root.position.z,
+                                dragIntersect.x - activeDragEntity.root.position.x
+                            );
+                            initialEntityQuat.copy(activeDragEntity.root.quaternion);
+                        }
+                    }
+                    return;
+                }
+            }
+
+            // 2. 檢測是否點中場景中的 3D 積木本體
+            const modelHolders = entities.map(ent => ent.modelHolder);
+            const entityHits = raycaster.intersectObjects(modelHolders, true);
+
+            if (entityHits.length > 0) {
+                let obj = entityHits[0].object;
+                while (obj && !(obj.userData && obj.userData.entity)) obj = obj.parent;
+                if (obj) {
+                    const hitEntity = obj.userData.entity;
+                    selectEntity(hitEntity);
+                    pushUndoSnapshot();
+
+                    activePointerId = e.pointerId;
+                    activeDragEntity = hitEntity;
+                    activeDragEntity.setDraggingState(true);
+                    orbitControls.enabled = false;
+                    dragChangedSomething = false;
+
+                    // 相容電腦鍵盤按住 Shift 垂直升降，或純觸控直接水平移動 + 自動攀爬堆疊
+                    if (e.shiftKey) {
+                        dragAction = 'gizmo-lift';
+                        const camDir = new THREE.Vector3();
+                        camera.getWorldDirection(camDir);
+                        camDir.y = 0;
+                        camDir.normalize();
+                        dragPlane.setFromNormalAndCoplanarPoint(camDir, activeDragEntity.root.position);
+                    } else {
+                        dragAction = 'move-xz';
+                        // 使用地面高度或點中點高度的水平面進行穩定手指跟隨
+                        dragPlane.setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, entityHits[0].point.y, 0));
+                    }
+
+                    if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+                        dragOffset.subVectors(activeDragEntity.root.position, dragIntersect);
+                    }
+                }
+            }
+        });
+
+        window.addEventListener('pointermove', (e) => {
+            if (!dragAction || !activeDragEntity || e.pointerId !== activePointerId) return;
+
+            updatePointerNDC(e);
+            raycaster.setFromCamera(pointerNDC, camera);
+
+            if (dragAction === 'move-xz') {
+                if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+                    dragChangedSomething = true;
+                    const rawX = dragIntersect.x + dragOffset.x;
+                    const rawZ = dragIntersect.z + dragOffset.z;
+                    computeSmartPlacement(activeDragEntity, rawX, rawZ, null);
+                    updateTouchGizmoTransform();
+                }
+            } else if (dragAction === 'gizmo-lift') {
+                if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+                    dragChangedSomething = true;
+                    const desiredY = THREE.MathUtils.clamp(dragIntersect.y + dragOffset.y, 0.05, 22);
+                    computeSmartPlacement(
+                        activeDragEntity,
+                        activeDragEntity.root.position.x,
+                        activeDragEntity.root.position.z,
+                        desiredY
+                    );
+                    updateTouchGizmoTransform();
+                }
+            } else if (dragAction === 'gizmo-rotate') {
+                if (raycaster.ray.intersectPlane(dragPlane, dragIntersect)) {
+                    dragChangedSomething = true;
+                    const curAngle = Math.atan2(
+                        dragIntersect.z - activeDragEntity.root.position.z,
+                        dragIntersect.x - activeDragEntity.root.position.x
+                    );
+                    let deltaAngle = -(curAngle - initialRotateAngle);
+                    // 若開啟磁吸，旋轉接近每 15° 時提供輕微角度吸附手感，更容易對齊城牆！
+                    if (snapEnabled) {
+                        const snapStep = THREE.MathUtils.degToRad(15);
+                        const nearest = Math.round(deltaAngle / snapStep) * snapStep;
+                        if (Math.abs(deltaAngle - nearest) < THREE.MathUtils.degToRad(4)) {
+                            deltaAngle = nearest;
+                        }
+                    }
+                    const qRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), deltaAngle);
+                    activeDragEntity.root.quaternion.copy(qRot).multiply(initialEntityQuat);
+                    activeDragEntity.syncRootToBody();
+                    updateTouchGizmoTransform();
+                }
+            }
+        });
+
+        function finishPointerDrag(e) {
+            if (dragAction && activeDragEntity && (e.pointerId === activePointerId || e.type === 'pointercancel')) {
+                if (!dragChangedSomething && undoStack.length > 0) {
+                    // 若只是輕點選取而未實際移動位置，退回剛才預存的 Undo 快照避免浪費歷史步驟
+                    undoStack.pop();
+                    updateUndoButtonState();
+                }
+                activeDragEntity.syncRootToBody();
+                activeDragEntity.setDraggingState(false);
+
+                dragAction = null;
+                activeDragEntity = null;
+                activePointerId = null;
+                orbitControls.enabled = true;
+                landingVisualGroup.visible = false;
+                updateTouchGizmoTransform();
+                return;
+            }
+
+            // 點擊空白處取消選取
+            const moveDist = Math.hypot(e.clientX - pointerDownScreen.x, e.clientY - pointerDownScreen.y);
+            if (moveDist < 6 && e.target === renderer.domElement) {
+                updatePointerNDC(e);
+                raycaster.setFromCamera(pointerNDC, camera);
+                const hits = raycaster.intersectObjects(entities.map(ent => ent.modelHolder), true);
+                if (hits.length === 0) {
+                    selectEntity(null);
+                }
+            }
+        }
+
+        window.addEventListener('pointerup', finishPointerDrag);
+        window.addEventListener('pointercancel', finishPointerDrag);
+
+        // ==========================================
+        // 10. 召喚、往上疊一個、示範幾何城堡、投球測試與場景管理
+        // ==========================================
+        function findFreeSpawnPosition(shapeKey) {
+            const cfg = SHAPE_CONFIGS[shapeKey];
+            const cy = (cfg.type === 'pyramid' || cfg.type === 'cone') ? cfg.defaultH * 0.25 : cfg.defaultH * 0.5;
+            if (entities.length === 0) return new THREE.Vector3(0, cy + 0.02, 0);
+
+            const step = 2.4;
+            for (let ring = 0; ring <= 5; ring++) {
+                for (let dx = -ring; dx <= ring; dx++) {
+                    for (let dz = -ring; dz <= ring; dz++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) !== ring) continue;
+                        const tx = dx * step;
+                        const tz = dz * step;
+                        const occupied = entities.some(e => Math.hypot(e.root.position.x - tx, e.root.position.z - tz) < 1.85);
+                        if (!occupied) return new THREE.Vector3(tx, cy + 0.05, tz);
+                    }
+                }
+            }
+            return new THREE.Vector3((Math.random() - 0.5) * 5, cy + 2.5, (Math.random() - 0.5) * 5);
+        }
+
+        function spawnShape(shapeKey, customPos = null, recordUndo = true) {
+            if (recordUndo) pushUndoSnapshot();
+            const pos = customPos || findFreeSpawnPosition(shapeKey);
+            const ent = new GeometrySolid(shapeKey, pos);
+            entities.push(ent);
+            selectEntity(ent);
+            updateStatsUI();
+            return ent;
+        }
+
+        function selectEntity(entity) {
+            selectedEntity = entity;
+            updateTouchGizmoTransform();
+            populateInspectorUI(selectedEntity);
+        }
+
+        // 「➕ 往上疊一個」：複製目前選取積木並精準疊到它的正上方頂面！
+        function stackCopyOnTop() {
+            if (!selectedEntity) {
+                showToast('請先點選一個柱體積木，再按「往上疊一個」');
+                return;
+            }
+            if (selectedEntity.unfoldProgress > 0.05) {
+                showToast('請先將展開圖收合回立體，再往上堆疊');
+                return;
+            }
+            pushUndoSnapshot();
+            const src = selectedEntity;
+            const m = getEntityLocalBoundsOffsets(src);
+            const newY = m.box.max.y + (src.root.position.y - m.box.min.y) + 0.01;
+
+            const copy = new GeometrySolid(src.shapeKey, new THREE.Vector3(src.root.position.x, newY, src.root.position.z), true);
+            copy.radius = src.radius;
+            copy.height = src.height;
+            copy.depthRatio = src.depthRatio;
+            copy.color = src.color;
+            copy.distinctBase = src.distinctBase;
+            copy.xray = src.xray;
+            copy.root.quaternion.copy(src.root.quaternion);
+            copy.rebuildGeometryAndPhysics(false);
+
+            entities.push(copy);
+            selectEntity(copy);
+            updateStatsUI();
+            showToast(`🧱 已在頂部往上疊加一個「${copy.config.name}」！`);
+        }
+
+        function duplicateSelectedBeside() {
+            if (!selectedEntity) {
+                showToast('請先點選一個積木再複製');
+                return;
+            }
+            pushUndoSnapshot();
+            const src = selectedEntity;
+            const m = getEntityLocalBoundsOffsets(src);
+            const newPos = new THREE.Vector3(src.root.position.x + m.halfX * 2.2 + 0.2, src.root.position.y, src.root.position.z);
+
+            const copy = new GeometrySolid(src.shapeKey, newPos, true);
+            copy.radius = src.radius;
+            copy.height = src.height;
+            copy.depthRatio = src.depthRatio;
+            copy.color = src.color;
+            copy.distinctBase = src.distinctBase;
+            copy.xray = src.xray;
+            copy.root.quaternion.copy(src.root.quaternion);
+            copy.rebuildGeometryAndPhysics(false);
+            if (src.unfoldProgress > 0) copy.setUnfoldProgress(src.unfoldProgress);
+
+            entities.push(copy);
+            selectEntity(copy);
+            updateStatsUI();
+            showToast(`📄 已複製「${copy.config.name}」`);
+        }
+
+        function deleteSelected() {
+            if (!selectedEntity) return;
+            pushUndoSnapshot();
+            const target = selectedEntity;
+            const name = target.config.name;
+            selectEntity(null);
+            const idx = entities.indexOf(target);
+            if (idx !== -1) entities.splice(idx, 1);
+            target.destroy();
+            updateStatsUI();
+            if (entities.length > 0) selectEntity(entities[entities.length - 1]);
+            showToast(`🗑️ 已刪除「${name}」`);
+        }
+
+        function clearAllShapes(recordUndo = true) {
+            if (recordUndo && entities.length > 0) pushUndoSnapshot();
+            selectEntity(null);
+            while (entities.length > 0) entities.pop().destroy();
+            clearTestBalls();
+            updateStatsUI();
+        }
+
+        function clearTestBalls() {
+            while (testBalls.length > 0) {
+                const b = testBalls.pop();
+                scene.remove(b.mesh);
+                b.mesh.geometry.dispose();
+                b.mesh.material.dispose();
+                world.removeBody(b.body);
+            }
+        }
+
+        // 發射投石測試彩球檢驗城堡物理碰撞！
+        function launchTestBall() {
+            if (entities.length === 0) {
+                showToast('請先召喚積木或載入示範城堡，再發射測試球！');
+                return;
+            }
+            // 發射測試球時自動喚醒所有積木剛體，體驗真實碰撞反應
+            entities.forEach(e => {
+                if (e.body && e.unfoldProgress <= 0.01) e.body.wakeUp();
+            });
+
+            const ballR = 0.48;
+            const ballGeo = new THREE.SphereGeometry(ballR, 24, 24);
+            const ballMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.3, metalness: 0.2 });
+            const ballMesh = new THREE.Mesh(ballGeo, ballMat);
+            ballMesh.castShadow = true;
+
+            // 從相機前方朝場景中心或選取積木拋射
+            const targetPos = selectedEntity ? selectedEntity.root.position.clone() : new THREE.Vector3(0, 1.5, 0);
+            const startPos = camera.position.clone().lerp(targetPos, 0.25);
+            startPos.y = Math.max(2.5, startPos.y * 0.65);
+
+            ballMesh.position.copy(startPos);
+            scene.add(ballMesh);
+
+            const ballBody = new CANNON.Body({
+                mass: 3.2,
+                shape: new CANNON.Sphere(ballR),
+                material: defaultPhysMat,
+                linearDamping: 0.05
+            });
+            ballBody.position.set(startPos.x, startPos.y, startPos.z);
+
+            const dir = new THREE.Vector3().subVectors(targetPos, startPos).normalize();
+            const speed = 15.5;
+            ballBody.velocity.set(dir.x * speed, dir.y * speed + 3.2, dir.z * speed);
+            world.addBody(ballBody);
+
+            testBalls.push({ mesh: ballMesh, body: ballBody, born: performance.now() });
+            if (testBalls.length > 6) {
+                const old = testBalls.shift();
+                scene.remove(old.mesh);
+                old.mesh.geometry.dispose();
+                old.mesh.material.dispose();
+                world.removeBody(old.body);
+            }
+            showToast('☄️ 發射測試球！看看你的幾何城堡夠不夠穩固！');
+        }
+
+        // 🏰 一鍵載入「示範幾何城堡」（結合六角柱主堡+六角錐塔頂、四角柱城牆、圓柱角樓+圓錐尖頂、三角柱門楣）
+        function loadDemoGeometryCastle() {
+            pushUndoSnapshot();
+            clearAllShapes(false);
+
+            const addPart = (key, x, yBottom, z, r, h, color, dRatio = 1.0, rotY = 0) => {
+                const cfg = SHAPE_CONFIGS[key];
+                const cy = (cfg.type === 'pyramid' || cfg.type === 'cone') ? h * 0.25 : h * 0.5;
+                const ent = new GeometrySolid(key, new THREE.Vector3(x, yBottom + cy, z), true);
+                ent.radius = r;
+                ent.height = h;
+                ent.depthRatio = dRatio;
+                ent.color = color;
+                ent.distinctBase = true;
+                if (rotY !== 0) ent.root.rotation.y = rotY;
+                ent.rebuildGeometryAndPhysics(true);
+                if (ent.body) ent.body.sleep(); // 初始穩固休眠
+                entities.push(ent);
+                return ent;
+            };
+
+            // 1. 中央雙層六角柱主堡 + 皇家藍六角錐尖頂
+            addPart('prism6', 0, 0, 0, 1.55, 2.0, '#cbd5e1');
+            addPart('prism6', 0, 2.0, 0, 1.25, 1.6, '#e2e8f0');
+            const mainRoof = addPart('pyramid6', 0, 3.6, 0, 1.45, 1.8, '#2563eb');
+
+            // 2. 四座圓柱角樓 + 紅/金圓錐尖塔屋頂
+            const corners = [[-3.6, -3.2], [3.6, -3.2], [-3.6, 3.2], [3.6, 3.2]];
+            corners.forEach(([cx, cz], idx) => {
+                addPart('cylinder', cx, 0, cz, 0.85, 2.5, '#e2e8f0');
+                addPart('cone', cx, 2.5, cz, 1.05, 1.55, idx < 2 ? '#dc2626' : '#f59e0b');
+            });
+
+            // 3. 左右與後方四角柱厚城牆 + 前方城門雙柱與三角柱門頂
+            addPart('prism4', 0, 0, -3.2, 2.1, 1.45, '#94a3b8', 0.42); // 後城牆
+            addPart('prism4', -3.6, 0, 0, 0.65, 1.45, '#94a3b8', 2.4); // 左城牆
+            addPart('prism4', 3.6, 0, 0, 0.65, 1.45, '#94a3b8', 2.4);  // 右城牆
+
+            // 前方城門兩側方柱 + 橫跨門頂長方柱 + 金字塔四角錐裝飾
+            addPart('prism4', -1.25, 0, 3.2, 0.7, 1.7, '#d6c7b2', 0.85);
+            addPart('prism4', 1.25, 0, 3.2, 0.7, 1.7, '#d6c7b2', 0.85);
+            addPart('prism4', 0, 1.7, 3.2, 1.9, 0.55, '#cbd5e1', 0.48);
+            addPart('pyramid4', 0, 2.25, 3.2, 0.95, 1.1, '#f59e0b');
+
+            selectEntity(mainRoof);
+            updateStatsUI();
+            animateCameraTo(new THREE.Vector3(11.5, 9.5, 13.5), new THREE.Vector3(0, 1.8, 0));
+            showToast('🏰 已建成「示範幾何城堡」！試著拖曳新屋頂加蓋、切換草原/廣場背景或一鍵展開任一塔頂！');
+        }
+
+        function updateStatsUI() {
+            let prismCnt = 0;
+            let pyramidCnt = 0;
+            entities.forEach(e => {
+                if (e.config.category === '柱體') prismCnt++;
+                else pyramidCnt++;
+            });
+            document.getElementById('shape-count-badge').textContent = `${entities.length} 個積木`;
+            const summary = document.getElementById('stats-summary');
+            if (summary) summary.textContent = `柱體 ${prismCnt}・錐體 ${pyramidCnt}`;
+        }
+
+        // ==========================================
+        // 11. UI 事件綁定與平板觸控專屬控制項
+        // ==========================================
+        const emptySelectionCard = document.getElementById('empty-selection-card');
+        const inspectorCard = document.getElementById('inspector-card');
+
+        // 建立 16 色大觸控色票
+        const swatchContainer = document.getElementById('color-swatches');
+        COLOR_PALETTE.forEach(hex => {
+            const btn = document.createElement('button');
+            btn.className = 'w-7 h-7 rounded-lg border border-black/15 shadow-sm active:scale-90 transition-transform';
+            btn.style.backgroundColor = hex;
+            btn.dataset.color = hex;
+            btn.addEventListener('click', () => {
+                if (!selectedEntity) return;
+                document.getElementById('color-picker').value = hex;
+                selectedEntity.updateColors(hex, selectedEntity.distinctBase);
+                highlightActiveSwatch(hex);
+            });
+            swatchContainer.appendChild(btn);
+        });
+
+        function highlightActiveSwatch(hex) {
+            swatchContainer.querySelectorAll('button').forEach(b => {
+                if (b.dataset.color.toLowerCase() === hex.toLowerCase()) {
+                    b.classList.add('ring-2', 'ring-offset-1', 'ring-blue-600');
+                } else {
+                    b.classList.remove('ring-2', 'ring-offset-1', 'ring-blue-600');
+                }
+            });
+        }
+
+        function populateInspectorUI(entity) {
+            if (!entity) {
+                emptySelectionCard.classList.remove('hidden');
+                inspectorCard.classList.add('hidden');
+                return;
+            }
+            emptySelectionCard.classList.add('hidden');
+            inspectorCard.classList.remove('hidden');
+
+            const cfg = entity.config;
+            const badge = document.getElementById('info-category-badge');
+            badge.textContent = cfg.category;
+            badge.className = cfg.category === '柱體'
+                ? 'text-[11px] font-bold px-2 py-0.5 rounded bg-blue-500/30 text-blue-200 border border-blue-400/30'
+                : 'text-[11px] font-bold px-2 py-0.5 rounded bg-rose-500/30 text-rose-200 border border-rose-400/30';
+
+            document.getElementById('info-name').textContent = cfg.name;
+            document.getElementById('info-base-shape').textContent = cfg.baseName;
+            document.getElementById('info-side-shape').textContent = cfg.sideName;
+            document.getElementById('info-vertices').textContent = cfg.V;
+            document.getElementById('info-edges').textContent = cfg.E;
+            document.getElementById('info-faces').textContent = cfg.F;
+
+            const eulerEl = document.getElementById('info-euler');
+            if (typeof cfg.V === 'number') {
+                eulerEl.textContent = `歐拉公式驗證：V - E + F = ${cfg.V} - ${cfg.E} + ${cfg.F} = 2`;
+            } else {
+                eulerEl.textContent = cfg.type === 'cylinder'
+                    ? '圓柱展開圖：長方形長 = 底圓周長 2πR'
+                    : '圓錐展開圖：扇形弧長 = 底圓周長 2πR';
+            }
+
+            updateSingleXrayBtn(entity.xray);
+
+            const pct = Math.round(entity.unfoldProgress * 100);
+            document.getElementById('slider-unfold').value = pct;
+            document.getElementById('label-unfold-pct').textContent = `${pct}%`;
+
+            document.getElementById('slider-radius').value = entity.radius;
+            document.getElementById('label-radius').textContent = entity.radius.toFixed(1);
+            document.getElementById('slider-height').value = entity.height;
+            document.getElementById('label-height').textContent = entity.height.toFixed(1);
+
+            const depthWrap = document.getElementById('depth-slider-wrap');
+            if (cfg.type === 'cylinder' || cfg.type === 'cone') {
+                depthWrap.classList.add('opacity-40', 'pointer-events-none');
+            } else {
+                depthWrap.classList.remove('opacity-40', 'pointer-events-none');
+            }
+            document.getElementById('slider-depth').value = entity.depthRatio;
+            document.getElementById('label-depth').textContent = `${entity.depthRatio.toFixed(1)}x`;
+
+            document.getElementById('color-picker').value = entity.color;
+            document.getElementById('chk-distinct-base').checked = entity.distinctBase;
+            highlightActiveSwatch(entity.color);
+        }
+
+        function updateSingleXrayBtn(isXray) {
+            const btn = document.getElementById('btn-single-xray');
+            if (isXray) {
+                btn.className = 'touch-btn !min-h-[2.2rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-blue-600 text-white border border-blue-600 shadow-sm';
+                btn.querySelector('span').textContent = '透視：開';
+            } else {
+                btn.className = 'touch-btn !min-h-[2.2rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white text-slate-700 border border-slate-300 shadow-sm';
+                btn.querySelector('span').textContent = '透視：關';
+            }
+        }
+
+        // 教學資訊卡摺疊切換
+        let eduDetailOpen = true;
+        document.getElementById('btn-toggle-edu-detail').addEventListener('click', (e) => {
+            eduDetailOpen = !eduDetailOpen;
+            document.getElementById('edu-detail-body').classList.toggle('hidden', !eduDetailOpen);
+            e.target.textContent = eduDetailOpen ? '收合資訊' : '展開資訊';
+        });
+
+        // 1. UI 介面縮放 (85% ~ 130%)
+        function applyUIScale() {
+            const s = UI_SCALES[uiScaleIndex];
+            document.documentElement.style.setProperty('--ui-scale', s);
+            document.getElementById('btn-ui-reset').textContent = `${Math.round(s * 100)}%`;
+            showToast(`🔍 介面縮放已調整為 ${Math.round(s * 100)}%`);
+        }
+        document.getElementById('btn-ui-smaller').addEventListener('click', () => {
+            if (uiScaleIndex > 0) { uiScaleIndex--; applyUIScale(); }
+        });
+        document.getElementById('btn-ui-larger').addEventListener('click', () => {
+            if (uiScaleIndex < UI_SCALES.length - 1) { uiScaleIndex++; applyUIScale(); }
+        });
+        document.getElementById('btn-ui-reset').addEventListener('click', () => {
+            uiScaleIndex = 1; applyUIScale();
+        });
+
+        // 2. 左右抽屜與專注蓋城堡模式收合控制
+        const leftDrawer = document.getElementById('left-drawer');
+        const rightDrawer = document.getElementById('right-drawer');
+        let leftOpen = window.innerWidth >= 900;
+        let rightOpen = window.innerWidth >= 1024;
+
+        function syncDrawersUI() {
+            leftDrawer.classList.toggle('-translate-x-[120%]', !leftOpen);
+            rightDrawer.classList.toggle('translate-x-[120%]', !rightOpen);
+        }
+        syncDrawersUI();
+
+        document.getElementById('btn-toggle-left-drawer').addEventListener('click', () => {
+            leftOpen = !leftOpen;
+            if (leftOpen && window.innerWidth < 768) rightOpen = false;
+            syncDrawersUI();
+        });
+        document.getElementById('btn-toggle-right-drawer').addEventListener('click', () => {
+            rightOpen = !rightOpen;
+            if (rightOpen && window.innerWidth < 768) leftOpen = false;
+            syncDrawersUI();
+        });
+        document.getElementById('btn-zen-mode').addEventListener('click', () => {
+            const anyOpen = leftOpen || rightOpen;
+            leftOpen = !anyOpen;
+            rightOpen = !anyOpen;
+            syncDrawersUI();
+            showToast(anyOpen ? '✨ 已進入專注大畫布模式！點擊上方「積木箱」或「屬性展開」可隨時叫出面板' : '已展開左右教學面板');
+        });
+
+        // 全螢幕切換
+        document.getElementById('btn-fullscreen').addEventListener('click', () => {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen?.().catch(() => {});
+            } else {
+                document.exitFullscreen?.().catch(() => {});
+            }
+        });
+
+        // 3. 自動攀爬、磁吸、物理建造模式與投球測試
+        const btnAutoClimb = document.getElementById('btn-auto-climb');
+        btnAutoClimb.addEventListener('click', () => {
+            autoClimbEnabled = !autoClimbEnabled;
+            btnAutoClimb.className = autoClimbEnabled
+                ? 'touch-btn px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-blue-600 text-white shadow-sm shadow-blue-600/30'
+                : 'touch-btn px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-slate-100 text-slate-600 border border-slate-200';
+            showToast(autoClimbEnabled ? '✅ 已開啟「自動攀爬堆疊」：拖曳積木移到柱體上方會自動爬上頂面！' : '已關閉自動攀爬（請使用積木頭頂的黃色升降球調整高度）');
+        });
+
+        const btnSnap = document.getElementById('btn-toggle-snap');
+        btnSnap.addEventListener('click', () => {
+            snapEnabled = !snapEnabled;
+            btnSnap.className = snapEnabled
+                ? 'touch-btn px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-indigo-50 text-indigo-700 border border-indigo-200'
+                : 'touch-btn px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-slate-100 text-slate-500 border border-slate-200';
+            btnSnap.querySelector('span').textContent = snapEnabled ? '磁吸：開' : '磁吸：關';
+            showToast(snapEnabled ? '🧲 已開啟同軸塔頂與城牆側面磁吸對齊' : '已關閉磁吸對齊');
+        });
+
+        const btnPhysMode = document.getElementById('btn-physics-mode');
+        btnPhysMode.addEventListener('click', () => {
+            buildStableMode = !buildStableMode;
+            entities.forEach(e => e.applyPhysicsStabilityProfile());
+            if (buildStableMode) {
+                btnPhysMode.className = 'touch-btn px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-emerald-50 text-emerald-800 border border-emerald-300';
+                btnPhysMode.innerHTML = '<i class="ph-fill ph-wall text-base"></i><span>穩固建造</span>';
+                showToast('🧱 已切換為「穩固建造模式」：高阻尼穩定支撐，方便學生安心往上疊高塔！');
+            } else {
+                btnPhysMode.className = 'touch-btn px-3 rounded-xl text-xs font-bold flex items-center gap-1.5 bg-rose-50 text-rose-700 border border-rose-300';
+                btnPhysMode.innerHTML = '<i class="ph-fill ph-lightning text-base"></i><span>自由物理</span>';
+                showToast('⚡ 已切換為「自由剛體物理模式」：小心重心不穩的高塔會倒塌喔！');
+            }
+        });
+
+        document.getElementById('btn-cannonball').addEventListener('click', launchTestBall);
+
+        // 4. 5 種 3D 沉浸式背景場景切換與輔助格線開關
+        document.querySelectorAll('.theme-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const theme = btn.dataset.theme;
+                document.querySelectorAll('.theme-btn').forEach(b => {
+                    b.className = 'theme-btn touch-btn !min-h-[2.25rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900';
+                });
+                btn.className = 'theme-btn touch-btn !min-h-[2.25rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white text-blue-700 shadow-sm';
+                applyEnvironmentTheme(theme);
+            });
+        });
+
+        const btnGridOverlay = document.getElementById('btn-toggle-grid-overlay');
+        btnGridOverlay.addEventListener('click', () => {
+            showGridOverlay = !showGridOverlay;
+            gridHelper.visible = showGridOverlay;
+            btnGridOverlay.className = showGridOverlay
+                ? 'touch-btn !min-h-[2.25rem] px-2 rounded-lg text-xs font-bold text-blue-600 bg-blue-50 border border-blue-200 ml-0.5'
+                : 'touch-btn !min-h-[2.25rem] px-2 rounded-lg text-xs font-bold text-slate-400 bg-white/60 border border-slate-200 ml-0.5';
+        });
+
+        // 5. 召喚積木與城堡按鈕
+        document.querySelectorAll('.spawn-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const key = btn.dataset.spawn;
+                const ent = spawnShape(key);
+                if (window.innerWidth < 640) {
+                    leftOpen = false;
+                    syncDrawersUI();
+                }
+                showToast(`✨ 已召喚「${ent.config.name}」！直接用手指拖曳即可移動與堆疊`);
+            });
+        });
+
+        document.getElementById('btn-demo-castle').addEventListener('click', loadDemoGeometryCastle);
+        document.getElementById('btn-clear-all').addEventListener('click', () => {
+            clearAllShapes(true);
+            showToast('🧹 已清空場景，開始建造你的新作品吧！');
+        });
+
+        // 6. 底部快捷建造工具列動作
+        document.getElementById('btn-stack-up').addEventListener('click', stackCopyOnTop);
+        document.getElementById('btn-duplicate').addEventListener('click', duplicateSelectedBeside);
+        document.getElementById('btn-delete').addEventListener('click', deleteSelected);
+        document.getElementById('btn-undo').addEventListener('click', performUndo);
+
+        document.getElementById('btn-move-up').addEventListener('click', () => {
+            if (!selectedEntity) return;
+            pushUndoSnapshot();
+            selectedEntity.root.position.y += 0.6;
+            selectedEntity.syncRootToBody();
+            if (selectedEntity.body) selectedEntity.body.sleep();
+            updateTouchGizmoTransform();
+        });
+
+        document.getElementById('btn-move-down').addEventListener('click', () => {
+            if (!selectedEntity) return;
+            pushUndoSnapshot();
+            const m = getEntityLocalBoundsOffsets(selectedEntity);
+            const { supportY } = detectSupportSurfaceBelow(selectedEntity, selectedEntity.root.position.x, selectedEntity.root.position.z);
+            const targetY = supportY + m.bottomOffset + 0.005;
+            selectedEntity.root.position.y = Math.max(targetY, selectedEntity.root.position.y - 0.6);
+            selectedEntity.syncRootToBody();
+            updateTouchGizmoTransform();
+        });
+
+        document.getElementById('btn-rot-y45').addEventListener('click', () => {
+            if (!selectedEntity || selectedEntity.unfoldProgress > 0.01) return;
+            pushUndoSnapshot();
+            const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 4);
+            selectedEntity.root.quaternion.premultiply(q);
+            selectedEntity.syncRootToBody();
+            updateTouchGizmoTransform();
+        });
+
+        document.getElementById('btn-rot-tilt').addEventListener('click', () => {
+            if (!selectedEntity || selectedEntity.unfoldProgress > 0.01) return;
+            pushUndoSnapshot();
+            const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+            selectedEntity.root.quaternion.premultiply(q);
+            const m = getEntityLocalBoundsOffsets(selectedEntity);
+            if (selectedEntity.root.position.y < m.bottomOffset) {
+                selectedEntity.root.position.y = m.bottomOffset + 0.02;
+            }
+            selectedEntity.syncRootToBody();
+            updateTouchGizmoTransform();
+        });
+
+        document.getElementById('btn-rot-upright').addEventListener('click', () => {
+            if (!selectedEntity) return;
+            pushUndoSnapshot();
+            selectedEntity.root.quaternion.identity();
+            const { supportY } = detectSupportSurfaceBelow(selectedEntity, selectedEntity.root.position.x, selectedEntity.root.position.z);
+            selectedEntity.root.position.y = supportY + selectedEntity.centerOffsetY + 0.01;
+            selectedEntity.syncRootToBody();
+            updateTouchGizmoTransform();
+            showToast('已將積木水平擺正並貼齊下方支撐面');
+        });
+
+        // 7. 透視模式與展開圖控制
+        document.getElementById('btn-single-xray').addEventListener('click', () => {
+            if (!selectedEntity) return;
+            selectedEntity.setXray(!selectedEntity.xray);
+            updateSingleXrayBtn(selectedEntity.xray);
+        });
+
+        document.getElementById('btn-all-xray').addEventListener('click', () => {
+            globalXrayState = !globalXrayState;
+            entities.forEach(e => e.setXray(globalXrayState));
+            if (selectedEntity) updateSingleXrayBtn(selectedEntity.xray);
+            showToast(globalXrayState ? '👁️ 已開啟全體數學透視圖（清楚呈現隱藏虛線與頂點）' : '已恢復實體外觀');
+        });
+
+        document.getElementById('btn-unfold-anim').addEventListener('click', () => {
+            if (!selectedEntity) return;
+            selectedEntity.targetUnfold = 1.0;
+            touchGizmoGroup.visible = false;
+        });
+
+        document.getElementById('btn-fold-anim').addEventListener('click', () => {
+            if (!selectedEntity) return;
+            selectedEntity.targetUnfold = 0.0;
+        });
+
+        document.getElementById('slider-unfold').addEventListener('input', (e) => {
+            if (!selectedEntity) return;
+            selectedEntity.targetUnfold = null;
+            const pct = parseFloat(e.target.value);
+            document.getElementById('label-unfold-pct').textContent = `${Math.round(pct)}%`;
+            selectedEntity.setUnfoldProgress(pct / 100);
+            updateTouchGizmoTransform();
+        });
+
+        document.getElementById('btn-all-unfold').addEventListener('click', () => {
+            if (entities.length === 0) return;
+            globalUnfoldState = !globalUnfoldState;
+            if (globalUnfoldState && entities.length > 1) {
+                pushUndoSnapshot();
+                const cols = Math.ceil(Math.sqrt(entities.length));
+                const spacing = 6.4;
+                entities.forEach((ent, i) => {
+                    const r = Math.floor(i / cols) - (cols - 1) / 2;
+                    const c = (i % cols) - (cols - 1) / 2;
+                    ent.savedPreUnfoldY = ent.centerOffsetY + 0.015;
+                    ent.root.position.set(c * spacing, ent.centerOffsetY + 0.015, r * spacing);
+                    ent.syncRootToBody();
+                });
+            }
+            entities.forEach(e => { e.targetUnfold = globalUnfoldState ? 1.0 : 0.0; });
+            document.getElementById('btn-all-unfold').querySelector('span').textContent = globalUnfoldState ? '全部收合' : '全部展開';
+            showToast(globalUnfoldState ? '🗺️ 已將所有積木排開並動態攤平為展開圖！' : '正在收合回 3D 立體...');
+        });
+
+        // 8. 城堡建材比例預設 & 尺寸滑桿
+        const SIZE_PRESETS = {
+            standard: (e) => { e.radius = e.config.defaultR; e.height = e.config.defaultH; e.depthRatio = 1.0; },
+            tall:     (e) => { e.radius = 0.75; e.height = 2.9; e.depthRatio = 1.0; },
+            wall:     (e) => { e.radius = 1.85; e.height = 1.35; e.depthRatio = 0.45; },
+            spire:    (e) => { e.radius = 0.95; e.height = 2.4; e.depthRatio = 1.0; },
+            base:     (e) => { e.radius = 2.1; e.height = 0.7; e.depthRatio = 1.0; }
+        };
+
+        document.querySelectorAll('.preset-size-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                if (!selectedEntity) return;
+                pushUndoSnapshot();
+                const fn = SIZE_PRESETS[btn.dataset.preset];
+                if (fn) {
+                    fn(selectedEntity);
+                    selectedEntity.rebuildGeometryAndPhysics(false);
+                    populateInspectorUI(selectedEntity);
+                    updateTouchGizmoTransform();
+                }
+            });
+        });
+
+        document.getElementById('slider-radius').addEventListener('input', (e) => {
+            if (!selectedEntity) return;
+            selectedEntity.radius = parseFloat(e.target.value);
+            document.getElementById('label-radius').textContent = selectedEntity.radius.toFixed(1);
+            selectedEntity.rebuildGeometryAndPhysics(false);
+            updateTouchGizmoTransform();
+        });
+
+        document.getElementById('slider-height').addEventListener('input', (e) => {
+            if (!selectedEntity) return;
+            selectedEntity.height = parseFloat(e.target.value);
+            document.getElementById('label-height').textContent = selectedEntity.height.toFixed(1);
+            selectedEntity.rebuildGeometryAndPhysics(false);
+            updateTouchGizmoTransform();
+        });
+
+        document.getElementById('slider-depth').addEventListener('input', (e) => {
+            if (!selectedEntity) return;
+            selectedEntity.depthRatio = parseFloat(e.target.value);
+            document.getElementById('label-depth').textContent = `${selectedEntity.depthRatio.toFixed(1)}x`;
+            selectedEntity.rebuildGeometryAndPhysics(false);
+            updateTouchGizmoTransform();
+        });
+
+        document.getElementById('color-picker').addEventListener('input', (e) => {
+            if (!selectedEntity) return;
+            selectedEntity.updateColors(e.target.value, selectedEntity.distinctBase);
+            highlightActiveSwatch(e.target.value);
+        });
+
+        document.getElementById('chk-distinct-base').addEventListener('change', (e) => {
+            if (!selectedEntity) return;
+            selectedEntity.updateColors(selectedEntity.color, e.target.checked);
+        });
+
+        // 9. 右下角電子白板單指視角縮放與循環視角按鈕
+        let targetCamPos = null;
+        let targetLookAt = null;
+        let camPresetIndex = 0; // 0: 斜視, 1: 正視, 2: 俯視
+
+        function animateCameraTo(pos, lookAt) {
+            targetCamPos = pos.clone();
+            targetLookAt = lookAt.clone();
+        }
+
+        function zoomCameraByFactor(factor) {
+            targetCamPos = null;
+            const offset = new THREE.Vector3().subVectors(camera.position, orbitControls.target);
+            const newLen = THREE.MathUtils.clamp(offset.length() * factor, orbitControls.minDistance, orbitControls.maxDistance);
+            offset.setLength(newLen);
+            camera.position.copy(orbitControls.target).add(offset);
+        }
+
+        document.getElementById('btn-zoom-in').addEventListener('click', () => zoomCameraByFactor(0.8));
+        document.getElementById('btn-zoom-out').addEventListener('click', () => zoomCameraByFactor(1.25));
+
+        document.getElementById('btn-cam-home').addEventListener('click', () => {
+            camPresetIndex = 0;
+            document.getElementById('label-cam-view').textContent = '斜視';
+            animateCameraTo(new THREE.Vector3(10.5, 9.5, 13.5), new THREE.Vector3(0, 1.4, 0));
+        });
+
+        document.getElementById('btn-cam-cycle').addEventListener('click', () => {
+            camPresetIndex = (camPresetIndex + 1) % 3;
+            const focus = selectedEntity ? selectedEntity.root.position.clone() : new THREE.Vector3(0, 1.2, 0);
+            const lbl = document.getElementById('label-cam-view');
+            if (camPresetIndex === 0) {
+                lbl.textContent = '斜視';
+                animateCameraTo(focus.clone().add(new THREE.Vector3(10, 8.5, 12)), focus);
+            } else if (camPresetIndex === 1) {
+                lbl.textContent = '正視';
+                animateCameraTo(focus.clone().add(new THREE.Vector3(0, 1.6, 13.5)), focus);
+            } else {
+                lbl.textContent = '俯視';
+                animateCameraTo(new THREE.Vector3(focus.x, 16.5, focus.z + 0.01), new THREE.Vector3(focus.x, 0, focus.z));
+            }
+        });
+
+        // 說明彈窗
+        const helpModal = document.getElementById('help-modal');
+        document.getElementById('btn-help').addEventListener('click', () => {
+            helpModal.classList.remove('hidden');
+            helpModal.classList.add('flex');
+        });
+        const closeHelp = () => {
+            helpModal.classList.add('hidden');
+            helpModal.classList.remove('flex');
+        };
+        document.getElementById('btn-close-help').addEventListener('click', closeHelp);
+        document.getElementById('btn-ok-help').addEventListener('click', closeHelp);
+        helpModal.addEventListener('click', (e) => { if (e.target === helpModal) closeHelp(); });
+
+        // 鍵盤 Delete 輔助支援
+        window.addEventListener('keydown', (e) => {
+            if ((e.key === 'Delete' || e.key === 'Backspace') && document.activeElement.tagName !== 'INPUT') {
+                deleteSelected();
+            }
+        });
+
+        // Toast 提示訊息
+        let toastTimer = null;
+        function showToast(msg) {
+            const bar = document.getElementById('toast-bar');
+            document.getElementById('toast-text').textContent = msg;
+            bar.style.opacity = '1';
+            clearTimeout(toastTimer);
+            toastTimer = setTimeout(() => { bar.style.opacity = '0.88'; }, 4200);
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // ==========================================
+        // 12. 主動畫與物理步進迴圈
+        // ==========================================
+        const clock = new THREE.Clock();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            const dt = Math.min(clock.getDelta(), 0.05);
+
+            // 1. 物理模擬步進
+            world.step(1 / 60, dt, 4);
+
+            // 2. 更新所有立體積木（展開圖動畫 & 物理同步）
+            for (let i = 0; i < entities.length; i++) {
+                const ent = entities[i];
+                if (ent.targetUnfold !== null) {
+                    const diff = ent.targetUnfold - ent.unfoldProgress;
+                    if (Math.abs(diff) < 0.005) {
+                        ent.setUnfoldProgress(ent.targetUnfold);
+                        ent.targetUnfold = null;
+                        if (ent === selectedEntity) updateTouchGizmoTransform();
+                    } else {
+                        const step = Math.sign(diff) * Math.min(Math.abs(diff), 1.5 * dt);
+                        ent.setUnfoldProgress(ent.unfoldProgress + step);
+                    }
+                    if (ent === selectedEntity) {
+                        const pct = Math.round(ent.unfoldProgress * 100);
+                        document.getElementById('slider-unfold').value = pct;
+                        document.getElementById('label-unfold-pct').textContent = `${pct}%`;
+                    }
+                }
+                ent.syncBodyToRoot();
+            }
+
+            // 3. 更新投球測試彩球位置
+            for (let i = 0; i < testBalls.length; i++) {
+                const b = testBalls[i];
+                b.mesh.position.set(b.body.position.x, b.body.position.y, b.body.position.z);
+                b.mesh.quaternion.set(b.body.quaternion.x, b.body.quaternion.y, b.body.quaternion.z, b.body.quaternion.w);
+            }
+
+            // 4. 若選取積木正在受物理運動中，讓 3D 懸浮觸控手把即時跟隨
+            if (selectedEntity && !dragAction) {
+                updateTouchGizmoTransform();
+            }
+
+            // 5. 頭頂升降球微幅呼吸提示效果
+            if (touchGizmoGroup.visible && dragAction !== 'gizmo-lift') {
+                const pulse = 1 + 0.07 * Math.sin(performance.now() * 0.006);
+                liftKnob.scale.set(pulse, pulse, pulse);
+            }
+
+            // 6. 視角平滑移動
+            if (targetCamPos && targetLookAt) {
+                camera.position.lerp(targetCamPos, 0.11);
+                orbitControls.target.lerp(targetLookAt, 0.11);
+                if (camera.position.distanceTo(targetCamPos) < 0.06) {
+                    targetCamPos = null;
+                    targetLookAt = null;
+                }
+            }
+
+            orbitControls.update();
+            renderer.render(scene, camera);
+        }
+
+        // 啟動初始化：預設載入陽光草原或網格並擺放一組「迷你城門塔樓」激發學生蓋城堡靈感
+        window.onload = () => {
+            applyEnvironmentTheme('meadow');
+            document.querySelectorAll('.theme-btn').forEach(b => {
+                const active = b.dataset.theme === 'meadow';
+                b.className = active
+                    ? 'theme-btn touch-btn !min-h-[2.25rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-white text-blue-700 shadow-sm'
+                    : 'theme-btn touch-btn !min-h-[2.25rem] px-2.5 rounded-lg text-xs font-bold flex items-center gap-1 text-slate-600 hover:text-slate-900';
+            });
+
+            // 初始擺放：左側圓柱塔+圓錐屋頂、中央四角柱、右側六角柱，讓老師與學生一打開就能試玩堆疊與展開！
+            const cyl = spawnShape('cylinder', new THREE.Vector3(-2.4, 0.9, 0), false);
+            const cone = spawnShape('cone', new THREE.Vector3(-2.4, 1.8 + 0.4, 0), false);
+            const p4 = spawnShape('prism4', new THREE.Vector3(0.3, 0.75, 0), false);
+            p4.color = '#3b82f6';
+            p4.rebuildGeometryAndPhysics(true);
+            const pyr4 = spawnShape('pyramid4', new THREE.Vector3(2.8, 0.38, 0), false);
+
+            selectEntity(cone);
+            updateUndoButtonState();
+            animate();
+        };
+    </script>
+</body>
+</html>
